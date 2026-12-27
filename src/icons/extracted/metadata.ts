@@ -462,6 +462,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["qoder", "qodercli", "alibaba", "agent", "coding"],
     defaultColor: "currentColor",
   },
+  cursor: {
+    name: "cursor",
+    displayName: "Cursor",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["cursor", "cursor ide", "agent", "coding", "editor"],
+    defaultColor: "currentColor",
+  },
   teamorouter: {
     name: "teamorouter",
     displayName: "TeamoRouter",

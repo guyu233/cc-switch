@@ -54,6 +54,16 @@ pub async fn get_config_status(
 
             Ok(ConfigStatus { exists, path })
         }
+        AppType::Cursor => {
+            let settings_path = crate::cursor_gateway::settings::cursor_settings_path()?;
+            let exists = settings_path.exists();
+            let path = settings_path
+                .parent()
+                .map(|dir| dir.to_string_lossy().to_string())
+                .unwrap_or_default();
+
+            Ok(ConfigStatus { exists, path })
+        }
         AppType::OpenCode => {
             let config_path = crate::opencode_config::get_opencode_config_path()?;
             let exists = config_path.try_exists().map_err(|e| e.to_string())?;
@@ -183,6 +193,11 @@ pub async fn is_desktop_app_installed(
         AppType::ZCode => tokio::task::spawn_blocking(|| crate::desktop_app::is_installed("ZCode"))
             .await
             .map_err(|e| format!("检测 ZCode 失败: {e}")),
+        AppType::Cursor => {
+            tokio::task::spawn_blocking(|| crate::desktop_app::is_installed("Cursor"))
+                .await
+                .map_err(|e| format!("检测 Cursor 失败: {e}"))
+        }
         other => Err(format!("{} 不支持桌面应用检测", other.as_str())),
     }
 }
@@ -250,6 +265,10 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::Codex => codex_config::get_codex_config_dir(),
         AppType::Gemini => crate::gemini_config::get_gemini_dir(),
         AppType::GrokBuild => crate::grok_config::get_grok_config_dir(),
+        AppType::Cursor => crate::cursor_gateway::settings::cursor_settings_path()?
+            .parent()
+            .map(|dir| dir.to_path_buf())
+            .unwrap_or_default(),
         AppType::OpenCode => crate::opencode_config::get_opencode_dir(),
         AppType::OpenClaw => crate::openclaw_config::get_openclaw_dir(),
         AppType::Hermes => crate::hermes_config::get_hermes_dir(),

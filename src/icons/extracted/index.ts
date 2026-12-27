@@ -60,6 +60,7 @@ import _xingchenagi from "./xingchenagi.png";
 import _tuzi from "./tuzi.png";
 import _unity2 from "./unity2.png";
 import _xycai from "./xycai-icon.png";
+import _cursor from "./cursor.png";
 import _zcode from "./zcode.png";
 import _zetaapi from "./zetaapi-icon.png";
 
@@ -199,6 +200,7 @@ export const iconUrls: Record<string, string> = {
   fluxa: _fluxa,
   genesis: _genesis,
   grooroute: _grooroute,
+  cursor: _cursor,
   hermes: _hermes,
   huoshan: _huoshan,
   ikuncode: _ikuncode,

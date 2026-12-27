@@ -311,7 +311,8 @@
     "formSubtitleStack": "{{app}}（聚合模式）",
     "editCurrentNoticeFile": "这是正在使用的供应商。保存后会立即写进",
     "editCurrentNoticeFileEnd": "，下一次请求生效。",
-    "editCurrentNotice": "这是正在使用的供应商。保存后立即生效，下一次请求就用新的设置。"
+    "editCurrentNotice": "这是正在使用的供应商。保存后立即生效，下一次请求就用新的设置。",
+    "editCurrentNoticeCursor": "这是当前生效的供应商。保存后会立即更新网关使用的供应商配置，重启 Cursor 后生效。"
   },
   "codex": {
     "openAiAccount": "OpenAI 账号",
@@ -404,7 +405,8 @@
       "migrationFinished": "已迁入 {{count}} 个旧会话，重启 Codex 后即可继续",
       "migrationFailed": "迁入旧会话失败：{{error}}。下次启动 CC Switch 会自动重试"
     },
-    "agyRestartRequired": "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效"
+    "agyRestartRequired": "切换成功。新开的 agy 立即生效，Antigravity 桌面版重启后生效",
+    "cursorRestartRequired": "切换成功，请重启 Cursor 以生效"
   },
   "confirm": {
     "deleteProvider": "删除供应商",
@@ -1194,7 +1196,8 @@
         "invalidResponse": "服务返回无效数据",
         "unavailable": "服务无法提供数据"
       }
-    }
+    },
+    "browsePlaceholderCursor": "例如：C:\\Users\\<你的用户名>\\AppData\\Roaming\\Cursor\\User"
   },
   "apps": {
     "claude": "Claude",
@@ -3981,7 +3984,8 @@
     "wslFlag": "标志",
     "otherInstalls": "另有 {{count}} 处安装",
     "otherInstallsUpdatable": "另有 {{count}} 处安装，{{updatable}} 处可升级",
-    "installsFound": "检测到 {{count}} 处安装"
+    "installsFound": "检测到 {{count}} 处安装",
+    "cursorHelp": "Cursor 是桌面应用，不能在这里安装或升级，由它自己更新。CC Switch 管理它的供应商，并可在 Cursor 页的「接管」页签里通过本地代理接管它的请求。"
   },
   "appPage": {
     "moreActions": "{{name}} 的更多操作",
@@ -4003,7 +4007,8 @@
       "confirmRestartMessage": "关闭 {{name}} 会中断正在进行的任务，是否继续立即重启？",
       "confirmRestart": "立即重启",
       "dontAskAgain": "不再提示"
-    }
+    },
+    "takeover": "接管"
   },
   "mode": {
     "tabsLabel": "连接模式",
@@ -5257,6 +5262,279 @@
       "collectFirst": "Qoder 现在登着还没收录的 {{name}}，切换会覆盖它的登录。请先在授权中心收录。",
       "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
       "statusLoading": "正在读取账号…"
+    }
+  },
+  "cursorGateway": {
+    "beta": "本地网关",
+    "intro": "通过本地代理（MITM）接管 Cursor 的请求：把你自己供应商的模型发布到 Cursor 的模型列表里，用你自己的 API Key 跑推理；登录、用量、市场等其余请求原样透传给官方。",
+    "footnote": "开启接管时 CC Switch 只托管 Cursor settings.json 的 5 个键：http.proxy、http.proxyKerberosServicePrincipal、http.proxySupport、http.experimental.systemCertificatesV2、cursorAgentHost.remoteInferenceRoute（不碰 http.noProxy，默认也不改 HTTP/2）。关闭或退出时按三路比较还原，用户外部修改过的值会保留并报告冲突。开启或关闭后请重启 Cursor 生效。",
+    "platformNote": "macOS / Linux 首发状态：默认兼容，待用户反馈验证（尚未完成真机验收记录）。",
+    "mode": {
+      "switcherAria": "直连 / 接管视图",
+      "direct": "直连",
+      "takeover": "接管",
+      "directTitle": "直连（官方连接）",
+      "directDescription": "Cursor 使用官方直连。这里只展示当前状态；切换视图不会改变连接，只有「启用接管」并确认后才会写入 Cursor。",
+      "takeoverDescription": "配置哪些自有模型可用：左列供应商、右列模型目录。浏览、保存、取消都不会改变当前连接；只有「预览已选 → 启用接管」才会写入 Cursor。"
+    },
+    "lifecycle": {
+      "not_installed": "未安装 Cursor",
+      "installed": "已安装 · 尚未配置",
+      "config_only": "仅有配置文件",
+      "providers_configured": "已配置供应商 · 未启用接管",
+      "takeover_enabled": "接管已启用",
+      "runtime_error": "运行异常：设置仍托管但本地服务未运行",
+      "pending_restore": "待恢复：有冲突或未完成的还原",
+      "restored": "已恢复直连"
+    },
+    "networkPreference": {
+      "http2_default": "HTTP/2（默认）",
+      "http1_1": "HTTP/1.1（用户选择）",
+      "unknown": "未知"
+    },
+    "banners": {
+      "notInstalled": "没有检测到 Cursor 安装；可以先配置供应商和模型，装好后再启用接管。",
+      "runtimeError": "Cursor 设置仍指向本地网关，但本地服务没有在运行，Cursor 现在连不上。请恢复直连后再重新启用。",
+      "pendingRestore": "有托管设置冲突待处理：{{keys}}。这些键被外部修改过，我们保留了你的值，本地服务暂未停止。",
+      "migrationNeeded": "检测到旧原型数据，需要先预览并确认迁移（不会自动启用接管）。"
+    },
+    "actions": {
+      "checkStatus": "检查状态",
+      "diagnostics": "诊断",
+      "restoreDirect": "恢复直连",
+      "retryRestore": "重试恢复",
+      "forceRestore": "强制恢复直连",
+      "addProvider": "添加供应商",
+      "previewSelected": "预览已选 {{count}}",
+      "enableTakeover": "启用接管…",
+      "editConnection": "编辑连接",
+      "refreshCandidates": "刷新候选",
+      "manualAdd": "手动添加",
+      "deleteProvider": "删除供应商"
+    },
+    "status": {
+      "connection": "当前连接",
+      "networkPreference": "网络偏好（不代表实际协议）",
+      "publishedModels": "目录里的已选模型",
+      "ca": "本地根证书",
+      "caTrusted": "已安装并受信任",
+      "caUntrusted": "已生成，尚未信任",
+      "caMissing": "尚未生成",
+      "settings": "客户端设置",
+      "settingsApplied": "已由 CC Switch 托管",
+      "settingsConflict": "冲突：托管键被外部修改",
+      "settingsDisabled": "未托管",
+      "proxy": "本地代理",
+      "proxyStopped": "未运行",
+      "models": "已发布模型",
+      "modelCount": "{{count}} 个模型",
+      "lastRestoredAt": "最近恢复直连：{{time}}"
+    },
+    "providers": {
+      "title": "供应商",
+      "allSelected": "所有已选模型",
+      "noProvidersHint": "还没有供应商。点击「添加供应商」开始配置。",
+      "enableAria": "启用或停用供应商 {{name}}",
+      "enabled": "已启用",
+      "disabled": "已停用",
+      "revision": "目录修订 r{{revision}}"
+    },
+    "protocol": {
+      "openai_chat": "OpenAI Chat",
+      "openai_responses": "OpenAI Responses",
+      "anthropic_messages": "Anthropic Messages",
+      "gemini_native": "Gemini 原生"
+    },
+    "models": {
+      "title": "模型目录",
+      "aliasConflicts": "{{count}} 组跨供应商同名模型已自动消歧",
+      "toggleAria": "勾选或取消模型 {{name}}",
+      "contextShort": "上下文 {{value}}",
+      "pendingValidation": "待复核",
+      "available": "可用",
+      "test": "测试",
+      "settings": "高级设置",
+      "searchPlaceholder": "搜索模型 / 上游型号 / 供应商",
+      "all": "全部",
+      "selected": "已选",
+      "selectAll": "全选",
+      "clearAll": "全不选",
+      "discoveryError": "刷新失败（保留上次候选）：{{error}}",
+      "discoveryStale": "地址或凭据已变化，旧候选标为待验证；请重新刷新。",
+      "emptyHint": "还没有模型。点「刷新候选」或「手动添加」。",
+      "noMatch": "没有匹配的模型。",
+      "candidates": "新发现的候选（{{count}}）",
+      "fetchedAt": "上次成功 {{time}}",
+      "candidatesHint": "候选不会自动上架；点击才会加入已配置模型（可随时取消勾选，不删除记录）。",
+      "allSelectedHint": "跨供应商查看全部已勾选且生效的模型（共 {{count}} 个）。"
+    },
+    "modelStatus": {
+      "model_disabled": "未勾选",
+      "provider_disabled": "供应商已停用",
+      "missing_base_url": "缺接口地址",
+      "invalid_base_url": "地址无效",
+      "missing_credentials": "缺 API Key",
+      "no_models": "没有模型",
+      "missing_upstream_model": "缺上游型号",
+      "missing_alias": "缺模型别名",
+      "invalid_settings": "配置无法解析",
+      "provider_missing": "来源供应商已删除",
+      "excluded": "未生效"
+    },
+    "providerDialog": {
+      "addTitle": "添加 Cursor 供应商",
+      "editTitle": "编辑连接",
+      "description": "供应商只属于 Cursor，不读取也不影响其他应用的供应商与凭据。预设只填默认值，协议由你显式选择。",
+      "name": "名称",
+      "preset": "预设",
+      "presetCustom": "自定义",
+      "protocol": "协议",
+      "baseUrl": "接口地址（Base URL）",
+      "fullUrl": "Base URL 就是完整接口地址（不再拼接路径）",
+      "apiKey": "API Key",
+      "apiKeyKeep": "留空保持原密钥不变",
+      "clearApiKey": "清除已保存的 API Key",
+      "apiKeyHint": "列表和目录只显示“已设置”，不会回传或导出密钥。",
+      "save": "保存",
+      "nameRequired": "请填写名称",
+      "baseUrlInvalid": "接口地址必须以 http:// 或 https:// 开头"
+    },
+    "modelDialog": {
+      "addTitle": "手动添加模型",
+      "editTitle": "模型高级设置",
+      "description": "模型用稳定记录 ID 跟踪；改显示名或别名不影响其他供应商。",
+      "alias": "模型别名（Cursor 里看到的名字）",
+      "aliasHint": "跨供应商重名时会自动追加供应商名消歧。",
+      "displayName": "显示名",
+      "upstreamModel": "上游模型名",
+      "contextWindow": "上下文窗口",
+      "maxOutputTokens": "最大输出 Token",
+      "reasoningEffort": "推理强度",
+      "effortDefault": "不设置",
+      "effortLow": "低",
+      "effortMedium": "中",
+      "effortHigh": "高",
+      "capImages": "图片输入",
+      "capThinking": "思考 / 推理",
+      "capTools": "工具调用",
+      "capUnknown": "未知（不声明）",
+      "capYes": "支持",
+      "capNo": "不支持",
+      "capabilitiesHint": "未解析的能力保持未知，不用默认值伪装成支持；客户端不支持的参数会明确提示。",
+      "notes": "备注",
+      "required": "模型别名和上游模型名必填",
+      "numberInvalid": "请输入正整数，或留空表示未知",
+      "remove": "删除此模型",
+      "save": "保存"
+    },
+    "preview": {
+      "title": "预览已选",
+      "description": "下面是启用接管后将向 Cursor 发布的模型目录与排除原因。确认前不会写任何客户端设置。",
+      "noModels": "没有已选且生效的模型；请先勾选或添加模型。",
+      "willPublish": "将发布",
+      "excludedTitle": "被排除的项",
+      "aliasConflictTitle": "跨供应商同名模型（已按来源消歧，不猜归属）：",
+      "restartNote": "启用或恢复后需要重启 Cursor 才会加载新的代理设置。",
+      "http2Note": "默认保留 HTTP/2，不修改你的网络兼容偏好；实际协议以诊断记录为准。",
+      "usageNote": "真实请求按稳定模型 ID 与供应商来源写入统一调用记录；测试请求只进诊断。",
+      "revision": "目录修订 {{revision}}",
+      "count": "共 {{count}} 个已选模型",
+      "confirmEnable": "启用接管"
+    },
+    "diagnostics": {
+      "title": "Cursor 诊断",
+      "description": "实际状态、实际协议与脱敏记录（不含密钥、完整对话与图片）。",
+      "loading": "读取中…",
+      "statusTitle": "实际状态",
+      "lifecycle": "生命周期状态",
+      "settingsState": "托管设置",
+      "proxy": "本地代理",
+      "settingsPath": "Cursor 设置文件",
+      "lastRestoredAt": "上次恢复直连",
+      "protocolHint": "网络偏好只是用户设置；客户端实际协议来自代理连接观察，上游协议只是供应商测试结果——上游 HTTP/2 不能当作客户端 HTTP/2 的证据，不可观测时显示 unknown。",
+      "caTitle": "本地根证书",
+      "recordsTitle": "诊断记录",
+      "copyReport": "复制脱敏报告",
+      "clear": "清空",
+      "empty": "还没有诊断记录。",
+      "clientProtocol": "客户端协议 {{value}}",
+      "upstreamProtocol": "上游协议 {{value}}",
+      "reportCopied": "诊断报告已复制（脱敏）",
+      "reportCopyFailed": "复制到剪贴板失败",
+      "cleared": "诊断记录已清空"
+    },
+    "ca": {
+      "install": "安装证书",
+      "installed": "本地根证书已安装",
+      "installFailed": "安装证书失败：{{error}}",
+      "remove": "移除信任",
+      "removed": "本地根证书已从信任库移除",
+      "removeFailed": "移除证书失败：{{error}}",
+      "export": "复制证书（PEM）",
+      "copied": "证书已复制到剪贴板",
+      "copyFailed": "复制到剪贴板失败",
+      "exportFailed": "导出证书失败：{{error}}"
+    },
+    "takeover": {
+      "title": "接管",
+      "description": "启动本地代理并让 Cursor 走代理；只解密 *.cursor.sh 的流量，其余请求直接透传。",
+      "switchAria": "开启 Cursor 接管",
+      "needsCa": "请先安装并信任本地根证书——接管需要它来解密 Cursor 的 HTTPS 请求。",
+      "enabled": "已启用 Cursor 接管",
+      "disabled": "已恢复直连，接管已关闭",
+      "enableFailed": "启用接管失败：{{error}}",
+      "disableFailed": "恢复直连失败：{{error}}",
+      "forceDisabled": "已强制恢复直连",
+      "restartHint": "重启 Cursor 后生效。",
+      "noProvider": "还没有可用的模型。"
+    },
+    "toast": {
+      "saved": "已保存",
+      "deleted": "已删除",
+      "discovered": "刷新到 {{count}} 个候选模型",
+      "discoverFailed": "刷新候选失败（已保留上次结果）：{{error}}",
+      "testOk": "模型测试通过（{{ms}}ms · 上游 {{protocol}}）",
+      "testFailed": "模型测试失败：{{error}}",
+      "selfCheckOk": "本机自检通过（未发起模型请求）",
+      "selfCheckIssues": "自检发现异常，请查看诊断记录"
+    },
+    "migration": {
+      "open": "预览迁移",
+      "title": "迁移旧原型数据",
+      "description": "只读扫描 → 差异预览 → 你确认后写入版本化结构并校验；迁移前会写回滚点，失败可恢复。迁移绝不会自动启用接管。",
+      "scanning": "正在扫描…",
+      "notNeeded": "没有需要迁移的旧数据。",
+      "selected": "默认勾选",
+      "unselected": "保留但不勾选",
+      "orphans": "旧原型独立注册表里有数据库中没有的供应商（只报告不导入）：{{list}}",
+      "takeoverNote": "导入后不会自动启用接管，也不会改动 Cursor 的网络偏好。",
+      "currentProvider": "旧当前供应商：{{id}}",
+      "rollback": "回滚迁移",
+      "apply": "确认迁移",
+      "applied": "已迁移 {{count}} 家供应商",
+      "rolledBack": "已回滚 {{count}} 家供应商"
+    }
+  },
+  "cursor": {
+    "gateway": {
+      "form": {
+        "baseUrl": "Base URL",
+        "baseUrlHint": "请求发往 {baseUrl}/chat/completions；请包含版本路径，如 .../v1",
+        "baseUrlInvalid": "Base URL 必须以 http:// 或 https:// 开头。",
+        "apiKeyRequired": "请填写 API Key。",
+        "models": "模型",
+        "modelsHint": "模型 ID 是 Cursor 里看到的名字，全局唯一；上游模型是发给供应商的真实模型名。",
+        "addModel": "添加模型",
+        "removeModel": "移除模型",
+        "modelId": "Cursor 中显示的模型 ID",
+        "displayName": "显示名称",
+        "displayNamePlaceholder": "我的模型",
+        "upstreamModel": "上游模型",
+        "modelIdRequired": "请填写模型 ID。",
+        "upstreamModelRequired": "请填写上游模型。",
+        "modelsRequired": "至少添加一个模型。",
+        "modelIdDuplicate": "模型 ID 不能重复。"
+      }
     }
   }
 }

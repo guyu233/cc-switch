@@ -70,6 +70,8 @@ pub struct VisibleApps {
     #[serde(default = "default_true")]
     pub grokbuild: bool,
     #[serde(default = "default_true")]
+    pub cursor: bool,
+    #[serde(default = "default_true")]
     pub opencode: bool,
     #[serde(default = "default_true")]
     pub openclaw: bool,
@@ -107,6 +109,7 @@ impl Default for VisibleApps {
             codex: true,
             gemini: true,
             grokbuild: true,
+            cursor: true,
             opencode: true,
             openclaw: true,
             hermes: true,
@@ -134,6 +137,7 @@ impl VisibleApps {
             AppType::Codex => self.codex,
             AppType::Gemini => self.gemini,
             AppType::GrokBuild => self.grokbuild,
+            AppType::Cursor => self.cursor,
             AppType::OpenCode => self.opencode,
             AppType::OpenClaw => self.openclaw,
             AppType::Hermes => self.hermes,
@@ -717,6 +721,8 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grok_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_config_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opencode_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openclaw_config_dir: Option<String>,
@@ -770,6 +776,9 @@ pub struct AppSettings {
     /// 当前 Grok Build 供应商 ID（本地存储，优先于数据库 is_current）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_grokbuild: Option<String>,
+    /// 当前 Cursor 供应商 ID（本地存储，优先于数据库 is_current）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_provider_cursor: Option<String>,
     /// 当前 OpenCode 供应商 ID（本地存储，对 OpenCode 可能无意义，但保持结构一致）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_opencode: Option<String>,
@@ -914,6 +923,7 @@ impl Default for AppSettings {
             codex_config_dir: None,
             gemini_config_dir: None,
             grok_config_dir: None,
+            cursor_config_dir: None,
             opencode_config_dir: None,
             openclaw_config_dir: None,
             hermes_config_dir: None,
@@ -935,6 +945,7 @@ impl Default for AppSettings {
             current_provider_codex: None,
             current_provider_gemini: None,
             current_provider_grokbuild: None,
+            current_provider_cursor: None,
             current_provider_opencode: None,
             current_provider_openclaw: None,
             current_provider_hermes: None,
@@ -979,6 +990,7 @@ impl AppSettings {
             &mut self.codex_config_dir,
             &mut self.gemini_config_dir,
             &mut self.grok_config_dir,
+            &mut self.cursor_config_dir,
             &mut self.opencode_config_dir,
             &mut self.openclaw_config_dir,
             &mut self.hermes_config_dir,
@@ -1305,6 +1317,7 @@ fn keep_current_providers(target: &mut AppSettings, latest: &AppSettings) {
     target.current_provider_codex = latest.current_provider_codex.clone();
     target.current_provider_gemini = latest.current_provider_gemini.clone();
     target.current_provider_grokbuild = latest.current_provider_grokbuild.clone();
+    target.current_provider_cursor = latest.current_provider_cursor.clone();
     target.current_provider_opencode = latest.current_provider_opencode.clone();
     target.current_provider_openclaw = latest.current_provider_openclaw.clone();
     target.current_provider_hermes = latest.current_provider_hermes.clone();
@@ -1579,6 +1592,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Codex => &settings.codex_config_dir,
         AppType::Gemini => &settings.gemini_config_dir,
         AppType::GrokBuild => &settings.grok_config_dir,
+        AppType::Cursor => &settings.cursor_config_dir,
         AppType::OpenCode => &settings.opencode_config_dir,
         AppType::OpenClaw => &settings.openclaw_config_dir,
         AppType::Hermes => &settings.hermes_config_dir,
@@ -1687,6 +1701,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         AppType::Codex => settings.current_provider_codex.clone(),
         AppType::Gemini => settings.current_provider_gemini.clone(),
         AppType::GrokBuild => settings.current_provider_grokbuild.clone(),
+        AppType::Cursor => settings.current_provider_cursor.clone(),
         AppType::OpenCode => settings.current_provider_opencode.clone(),
         AppType::OpenClaw => settings.current_provider_openclaw.clone(),
         AppType::Hermes => settings.current_provider_hermes.clone(),
@@ -1716,6 +1731,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         AppType::Codex => settings.current_provider_codex = id_owned.clone(),
         AppType::Gemini => settings.current_provider_gemini = id_owned.clone(),
         AppType::GrokBuild => settings.current_provider_grokbuild = id_owned.clone(),
+        AppType::Cursor => settings.current_provider_cursor = id_owned.clone(),
         AppType::OpenCode => settings.current_provider_opencode = id_owned.clone(),
         AppType::OpenClaw => settings.current_provider_openclaw = id_owned.clone(),
         AppType::Hermes => settings.current_provider_hermes = id_owned.clone(),

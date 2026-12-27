@@ -12,7 +12,8 @@ export type AppPage =
   | "providers"
   | "workspace"
   | "openclawConfig"
-  | "hermesMemory";
+  | "hermesMemory"
+  | "cursorTakeover";
 
 export type GlobalPage =
   | "usage"
@@ -49,6 +50,7 @@ const APP_PAGES: AppPage[] = [
   "workspace",
   "openclawConfig",
   "hermesMemory",
+  "cursorTakeover",
 ];
 
 const GLOBAL_PAGES: GlobalPage[] = [
@@ -96,6 +98,8 @@ export function appPageBelongsTo(page: AppPage, app: AppId): boolean {
       return app === "openclaw";
     case "hermesMemory":
       return app === "hermes";
+    case "cursorTakeover":
+      return app === "cursor";
   }
 }
 

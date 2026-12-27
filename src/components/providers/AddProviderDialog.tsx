@@ -473,6 +473,10 @@ export function AddProviderDialog({
           if (parsedConfig.base_url) {
             addUrl(parsedConfig.base_url as string);
           }
+        } else if (appId === "cursor") {
+          if (typeof parsedConfig.baseUrl === "string") {
+            addUrl(parsedConfig.baseUrl);
+          }
         }
 
         const urls = Array.from(urlSet);

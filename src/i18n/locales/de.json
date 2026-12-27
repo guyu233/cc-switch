@@ -311,7 +311,8 @@
     "formSubtitleStack": "{{app}} (Aggregationsmodus)",
     "editCurrentNoticeFile": "Dies ist der verwendete Anbieter. Beim Speichern wird er sofort geschrieben nach",
     "editCurrentNoticeFileEnd": "; die nächste Anfrage verwendet ihn.",
-    "editCurrentNotice": "Dies ist der verwendete Anbieter. Das Speichern wirkt sofort; die nächste Anfrage verwendet die neuen Einstellungen."
+    "editCurrentNotice": "Dies ist der verwendete Anbieter. Das Speichern wirkt sofort; die nächste Anfrage verwendet die neuen Einstellungen.",
+    "editCurrentNoticeCursor": "Dies ist der aktive Anbieter. Speichern aktualisiert die Gateway-Projektion sofort; wirksam wird sie nach einem Neustart von Cursor."
   },
   "codex": {
     "openAiAccount": "OpenAI-Konto",
@@ -404,7 +405,8 @@
       "migrationFinished": "{{count}} alte Sitzungen migriert. Starten Sie Codex neu, um sie fortzusetzen.",
       "migrationFailed": "Alte Sitzungen konnten nicht migriert werden: {{error}}. CC Switch versucht es beim nächsten Start erneut."
     },
-    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird"
+    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird",
+    "cursorRestartRequired": "Wechsel erfolgreich. Starten Sie Cursor neu, um die Änderungen zu übernehmen."
   },
   "confirm": {
     "deleteProvider": "Anbieter löschen",
@@ -1194,7 +1196,8 @@
         "invalidResponse": "Der Dienst hat ungültige Daten zurückgegeben",
         "unavailable": "Der Dienst konnte keine Daten liefern"
       }
-    }
+    },
+    "browsePlaceholderCursor": "z. B. %APPDATA%/Cursor/User"
   },
   "apps": {
     "claude": "Claude",
@@ -3981,7 +3984,8 @@
     "wslFlag": "Flag",
     "otherInstalls": "{{count}} weitere Installation(en)",
     "otherInstallsUpdatable": "{{count}} weitere Installation(en), {{updatable}} aktualisierbar",
-    "installsFound": "{{count}} Installationen gefunden"
+    "installsFound": "{{count}} Installationen gefunden",
+    "cursorHelp": "Cursor ist eine Desktop-App und kann hier weder installiert noch aktualisiert werden; sie aktualisiert sich selbst. CC Switch verwaltet ihre Anbieter und kann ihre Anfragen über einen lokalen Proxy übernehmen (siehe Tab „Übernahme“ auf der Cursor-Seite)."
   },
   "appPage": {
     "moreActions": "Weitere Aktionen für {{name}}",
@@ -4003,7 +4007,8 @@
       "confirmRestartMessage": "Das Schließen von {{name}} unterbricht laufende Aufgaben. Jetzt fortfahren und neu starten?",
       "confirmRestart": "Neu starten",
       "dontAskAgain": "Nicht erneut fragen"
-    }
+    },
+    "takeover": "Übernahme"
   },
   "mode": {
     "tabsLabel": "Verbindungsmodus",
@@ -5257,6 +5262,279 @@
       "collectFirst": "Qoder ist als {{name}} angemeldet, das noch nicht gespeichert ist. Ein Wechsel würde diese Anmeldung überschreiben – speichere sie zuerst im Autorisierungscenter.",
       "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
       "statusLoading": "Konten werden geladen…"
+    }
+  },
+  "cursorGateway": {
+    "beta": "Lokales Gateway",
+    "intro": "Take over Cursor traffic through a local MITM proxy: publish your own provider models into Cursor's model list and run inference with your own API keys; login, usage, marketplace and other traffic pass through untouched.",
+    "footnote": "Bei aktivierter Übernahme verwaltet CC Switch nur fünf Schlüssel in Cursor settings.json: http.proxy, http.proxyKerberosServicePrincipal, http.proxySupport, http.experimental.systemCertificatesV2, cursorAgentHost.remoteInferenceRoute. http.noProxy bleibt unberührt, HTTP/2 bleibt standardmäßig aktiv. Die Wiederherstellung vergleicht Original / zuletzt geschriebenen Wert / aktuellen Wert, behält Benutzeränderungen und meldet Konflikte. Cursor nach Aktivieren/Wiederherstellen neu starten.",
+    "platformNote": "macOS-/Linux-Erstveröffentlichungsstatus: standardmäßig kompatibel, Verifizierung durch Nutzerfeedback ausstehend (noch kein Abnahmeprotokoll auf Gerät).",
+    "mode": {
+      "switcherAria": "Direkt- / Übernahmeansicht",
+      "direct": "Direkt",
+      "takeover": "Übernahme",
+      "directTitle": "Direkt (offizielle Verbindung)",
+      "directDescription": "Cursor nutzt die offizielle Direktverbindung. Diese Ansicht zeigt nur den Status; Umschalten ändert die Verbindung nicht. Cursor-Einstellungen werden erst nach Bestätigung von „Übernahme aktivieren“ geschrieben.",
+      "takeoverDescription": "Wählen Sie eigene Modelle: links Anbieter, rechts Modellkatalog. Ansehen, Speichern und Abbrechen ändern die Verbindung nie; nur Vorschau → Übernahme aktivieren schreibt in Cursor."
+    },
+    "lifecycle": {
+      "not_installed": "Cursor nicht installiert",
+      "installed": "Installiert · noch nicht konfiguriert",
+      "config_only": "Nur Konfigurationsdatei",
+      "providers_configured": "Anbieter konfiguriert · Übernahme aus",
+      "takeover_enabled": "Übernahme aktiv",
+      "runtime_error": "Laufzeitfehler: Einstellungen verwaltet, lokaler Dienst läuft nicht",
+      "pending_restore": "Wiederherstellung ausstehend: Konflikte oder unvollständige Wiederherstellung",
+      "restored": "Auf direkt zurückgesetzt"
+    },
+    "networkPreference": {
+      "http2_default": "HTTP/2 (Standard)",
+      "http1_1": "HTTP/1.1 (Benutzerwahl)",
+      "unknown": "Unbekannt"
+    },
+    "banners": {
+      "notInstalled": "Keine Cursor-Installation erkannt. Anbieter und Modelle können jetzt konfiguriert werden; Übernahme nach Installation aktivieren.",
+      "runtimeError": "Cursor-Einstellungen zeigen noch auf das lokale Gateway, aber der lokale Dienst läuft nicht. Erst zurück auf direkt schalten, dann erneut aktivieren.",
+      "pendingRestore": "Konflikt in verwalteten Einstellungen: {{keys}}. Diese Schlüssel wurden extern geändert; Ihre Werte bleiben erhalten, der Dienst läuft weiter.",
+      "migrationNeeded": "Alte Prototyp-Daten gefunden. Zuerst Vorschau ansehen und Migration bestätigen (Übernahme wird nicht automatisch aktiviert)."
+    },
+    "actions": {
+      "checkStatus": "Status prüfen",
+      "diagnostics": "Diagnose",
+      "restoreDirect": "Auf direkt zurücksetzen",
+      "retryRestore": "Wiederherstellung erneut versuchen",
+      "forceRestore": "Direkt erzwungen wiederherstellen",
+      "addProvider": "Anbieter hinzufügen",
+      "previewSelected": "Auswahl prüfen ({{count}})",
+      "enableTakeover": "Übernahme aktivieren…",
+      "editConnection": "Verbindung bearbeiten",
+      "refreshCandidates": "Kandidaten aktualisieren",
+      "manualAdd": "Manuell hinzufügen",
+      "deleteProvider": "Anbieter löschen"
+    },
+    "status": {
+      "connection": "Aktuelle Verbindung",
+      "networkPreference": "Netzwerkpräferenz (nicht das tatsächliche Protokoll)",
+      "publishedModels": "Ausgewählte Modelle im Katalog",
+      "ca": "Lokale Root-CA",
+      "caTrusted": "Installiert und vertrauenswürdig",
+      "caUntrusted": "Erzeugt, noch nicht vertrauenswürdig",
+      "caMissing": "Noch nicht erzeugt",
+      "settings": "Client-Einstellungen",
+      "settingsApplied": "Von CC Switch verwaltet",
+      "settingsConflict": "Konflikt: verwaltete Schlüssel extern geändert",
+      "settingsDisabled": "Nicht verwaltet",
+      "proxy": "Lokaler Proxy",
+      "proxyStopped": "Nicht aktiv",
+      "models": "Veröffentlichte Modelle",
+      "modelCount": "{{count}} Modelle",
+      "lastRestoredAt": "Zuletzt auf direkt zurückgesetzt: {{time}}"
+    },
+    "providers": {
+      "title": "Anbieter",
+      "allSelected": "Alle ausgewählten Modelle",
+      "noProvidersHint": "Noch keine Anbieter. Mit „Anbieter hinzufügen“ beginnen.",
+      "enableAria": "Anbieter {{name}} aktivieren oder deaktivieren",
+      "enabled": "Aktiviert",
+      "disabled": "Deaktiviert",
+      "revision": "Katalogrevision r{{revision}}"
+    },
+    "protocol": {
+      "openai_chat": "OpenAI Chat",
+      "openai_responses": "OpenAI Responses",
+      "anthropic_messages": "Anthropic Messages",
+      "gemini_native": "Gemini nativ"
+    },
+    "models": {
+      "title": "Modellkatalog",
+      "aliasConflicts": "{{count}} anbieterübergreifende Alias-Duplikate wurden automatisch disambiguiert",
+      "toggleAria": "Modell {{name}} auswählen oder abwählen",
+      "contextShort": "Kontext {{value}}",
+      "pendingValidation": "Zu prüfen",
+      "available": "Verfügbar",
+      "test": "Test",
+      "settings": "Erweiterte Einstellungen",
+      "searchPlaceholder": "Modell / Upstream-ID / Anbieter suchen",
+      "all": "Alle",
+      "selected": "Ausgewählt",
+      "selectAll": "Alle auswählen",
+      "clearAll": "Alle abwählen",
+      "discoveryError": "Aktualisierung fehlgeschlagen (vorherige Kandidaten bleiben): {{error}}",
+      "discoveryStale": "URL oder Zugangsdaten geändert; frühere Kandidaten sind veraltet. Bitte neu aktualisieren.",
+      "emptyHint": "Noch keine Modelle. „Kandidaten aktualisieren“ oder „Manuell hinzufügen“ nutzen.",
+      "noMatch": "Keine passenden Modelle.",
+      "candidates": "Neu gefundene Kandidaten ({{count}})",
+      "fetchedAt": "Letzter Erfolg {{time}}",
+      "candidatesHint": "Kandidaten werden nicht automatisch aktiviert; Klicken fügt sie hinzu (Abwählen löscht keinen Eintrag).",
+      "allSelectedHint": "Ausgewählte und wirksame Modelle aller Anbieter ({{count}})."
+    },
+    "modelStatus": {
+      "model_disabled": "Not selected",
+      "provider_disabled": "Provider disabled",
+      "missing_base_url": "Missing base URL",
+      "invalid_base_url": "Invalid base URL",
+      "missing_credentials": "Missing API key",
+      "no_models": "No models",
+      "missing_upstream_model": "Missing upstream model",
+      "missing_alias": "Missing model alias",
+      "invalid_settings": "Settings cannot be parsed",
+      "provider_missing": "Source provider deleted",
+      "excluded": "Not effective"
+    },
+    "providerDialog": {
+      "addTitle": "Cursor-Anbieter hinzufügen",
+      "editTitle": "Verbindung bearbeiten",
+      "description": "Anbieter gehören nur zu Cursor und lesen oder beeinflussen keine anderen Apps. Presets füllen nur Standardwerte; das Protokoll wird explizit gewählt.",
+      "name": "Name",
+      "preset": "Preset",
+      "presetCustom": "Benutzerdefiniert",
+      "protocol": "Protokoll",
+      "baseUrl": "Basis-URL",
+      "fullUrl": "Basis-URL ist der vollständige Endpunkt (keine Pfade anhängen)",
+      "apiKey": "API-Schlüssel",
+      "apiKeyKeep": "Leer lassen, um bestehenden Schlüssel zu behalten",
+      "clearApiKey": "Gespeicherten API-Schlüssel löschen",
+      "apiKeyHint": "Listen zeigen nur, ob ein Schlüssel gesetzt ist; er wird nie zurückgegeben.",
+      "save": "Speichern",
+      "nameRequired": "Bitte Namen eingeben",
+      "baseUrlInvalid": "Basis-URL muss mit http:// oder https:// beginnen"
+    },
+    "modelDialog": {
+      "addTitle": "Modell manuell hinzufügen",
+      "editTitle": "Erweiterte Modelleinstellungen",
+      "description": "Modelle werden über stabile Datensatz-IDs verfolgt; Umbenennen beeinflusst keine anderen Anbieter.",
+      "alias": "Modell-Alias (Name in Cursor)",
+      "aliasHint": "Gleiche Aliase über Anbieter erhalten automatisch den Anbieternamen.",
+      "displayName": "Anzeigename",
+      "upstreamModel": "Upstream-Modell-ID",
+      "contextWindow": "Kontextfenster",
+      "maxOutputTokens": "Max. Ausgabe-Tokens",
+      "reasoningEffort": "Reasoning-Aufwand",
+      "effortDefault": "Nicht gesetzt",
+      "effortLow": "Niedrig",
+      "effortMedium": "Mittel",
+      "effortHigh": "Hoch",
+      "capImages": "Bildeingabe",
+      "capThinking": "Denken / Reasoning",
+      "capTools": "Tool-Aufrufe",
+      "capUnknown": "Unbekannt (nicht deklariert)",
+      "capYes": "Unterstützt",
+      "capNo": "Nicht unterstützt",
+      "capabilitiesHint": "Ungeklärte Fähigkeiten bleiben unbekannt statt Unterstützung vorzutäuschen; nicht unterstützte Parameter werden gemeldet.",
+      "notes": "Notizen",
+      "required": "Modell-Alias und Upstream-Modell-ID sind erforderlich",
+      "numberInvalid": "Positive Ganzzahl eingeben oder leer lassen",
+      "remove": "Dieses Modell löschen",
+      "save": "Speichern"
+    },
+    "preview": {
+      "title": "Auswahl prüfen",
+      "description": "Unten stehen Katalog und Ausschlussgründe, die nach Aktivierung an Cursor veröffentlicht werden. Erst mit Bestätigung wird geschrieben.",
+      "noModels": "Keine ausgewählten wirksamen Modelle. Zuerst auswählen oder hinzufügen.",
+      "willPublish": "Wird veröffentlicht",
+      "excludedTitle": "Ausgeschlossene Einträge",
+      "aliasConflictTitle": "Gleiche Aliase über Anbieter (nach Quelle disambiguiert, nie geraten):",
+      "restartNote": "Cursor nach Aktivieren/Wiederherstellen neu starten, damit neue Proxy-Einstellungen gelten.",
+      "http2Note": "HTTP/2 bleibt standardmäßig aktiv, Netzwerkpräferenzen bleiben unberührt; tatsächliches Protokoll in der Diagnose.",
+      "usageNote": "Echte Anfragen werden mit stabiler Modell-ID und Anbieterquelle protokolliert; Testanfragen nur in der Diagnose.",
+      "revision": "Katalogrevision {{revision}}",
+      "count": "{{count}} ausgewählte Modelle",
+      "confirmEnable": "Übernahme aktivieren"
+    },
+    "diagnostics": {
+      "title": "Cursor-Diagnose",
+      "description": "Tatsächlicher Status, Protokolle und redigierte Einträge (keine Schlüssel, Gespräche oder Bilder).",
+      "loading": "Lädt…",
+      "statusTitle": "Tatsächlicher Status",
+      "lifecycle": "Lebenszyklus",
+      "settingsState": "Verwaltete Einstellungen",
+      "proxy": "Local proxy",
+      "settingsPath": "Cursor-Einstellungsdatei",
+      "lastRestoredAt": "Zuletzt auf direkt zurückgesetzt",
+      "protocolHint": "Netzwerkpräferenz ist nur die Benutzereinstellung; Client-Protokoll wird an der Proxy-Verbindung beobachtet, Upstream-Protokoll ist nur das Anbietertestergebnis. Upstream-HTTP/2 belegt kein Client-HTTP/2; nicht beobachtbar = unknown.",
+      "caTitle": "Lokale Root-CA",
+      "recordsTitle": "Diagnoseeinträge",
+      "copyReport": "Redigierten Bericht kopieren",
+      "clear": "Leeren",
+      "empty": "Noch keine Diagnoseeinträge.",
+      "clientProtocol": "Client {{value}}",
+      "upstreamProtocol": "Upstream {{value}}",
+      "reportCopied": "Redigierter Diagnosebericht kopiert",
+      "reportCopyFailed": "Kopieren in die Zwischenablage fehlgeschlagen",
+      "cleared": "Diagnoseeinträge geleert"
+    },
+    "ca": {
+      "install": "Zertifikat installieren",
+      "installed": "Lokale Root-CA installiert",
+      "installFailed": "Zertifikatinstallation fehlgeschlagen: {{error}}",
+      "remove": "Vertrauen entfernen",
+      "removed": "Lokale Root-CA aus dem Truststore entfernt",
+      "removeFailed": "Zertifikat konnte nicht entfernt werden: {{error}}",
+      "export": "Zertifikat kopieren (PEM)",
+      "copied": "Zertifikat in die Zwischenablage kopiert",
+      "copyFailed": "Kopieren in die Zwischenablage fehlgeschlagen",
+      "exportFailed": "Zertexport fehlgeschlagen: {{error}}"
+    },
+    "takeover": {
+      "title": "Takeover",
+      "description": "Start the local proxy and route Cursor through it; only *.cursor.sh is decrypted, everything else is tunnelled.",
+      "switchAria": "Toggle Cursor takeover",
+      "needsCa": "Install and trust the local root CA first — takeover needs it to decrypt Cursor's HTTPS traffic.",
+      "enabled": "Cursor-Übernahme aktiviert",
+      "disabled": "Auf direkt zurückgesetzt; Übernahme deaktiviert",
+      "enableFailed": "Aktivieren fehlgeschlagen: {{error}}",
+      "disableFailed": "Zurücksetzen fehlgeschlagen: {{error}}",
+      "forceDisabled": "Erzwungen auf direkt zurückgesetzt",
+      "restartHint": "Cursor neu starten, um anzuwenden.",
+      "noProvider": "Noch keine verfügbaren Modelle."
+    },
+    "toast": {
+      "saved": "Gespeichert",
+      "deleted": "Gelöscht",
+      "discovered": "{{count}} Kandidatenmodelle gefunden",
+      "discoverFailed": "Aktualisierung fehlgeschlagen (vorherige bleiben): {{error}}",
+      "testOk": "Modelltest bestanden ({{ms}} ms · Upstream {{protocol}})",
+      "testFailed": "Modelltest fehlgeschlagen: {{error}}",
+      "selfCheckOk": "Lokaler Selbsttest bestanden (keine Modellanfrage)",
+      "selfCheckIssues": "Selbsttest fand Probleme; Diagnose prüfen"
+    },
+    "migration": {
+      "open": "Migration prüfen",
+      "title": "Alte Prototyp-Daten migrieren",
+      "description": "Nur-Lese-Scan → Diff-Vorschau → Bestätigung → versioniertes Schreiben und Prüfen. Vorher wird ein Rollback-Punkt gespeichert; Migration aktiviert nie die Übernahme.",
+      "scanning": "Scan läuft…",
+      "notNeeded": "Nichts zu migrieren.",
+      "selected": "Standardmäßig ausgewählt",
+      "unselected": "Behalten, nicht ausgewählt",
+      "orphans": "Anbieter in der alten Registry ohne DB-Eintrag (nur berichtet): {{list}}",
+      "takeoverNote": "Die Übernahme wird nicht automatisch aktiviert, Cursor-Netzwerkeinstellungen bleiben unverändert.",
+      "currentProvider": "Alter aktueller Anbieter: {{id}}",
+      "rollback": "Migration zurückrollen",
+      "apply": "Migration bestätigen",
+      "applied": "{{count}} Anbieter migriert",
+      "rolledBack": "{{count}} Anbieter zurückgerollt"
+    }
+  },
+  "cursor": {
+    "gateway": {
+      "form": {
+        "baseUrl": "Base URL",
+        "baseUrlHint": "Anfragen gehen an {baseUrl}/chat/completions; geben Sie den Versionspfad mit an, z. B. .../v1",
+        "baseUrlInvalid": "Die Base URL muss mit http:// oder https:// beginnen.",
+        "apiKeyRequired": "Bitte API-Schlüssel eingeben.",
+        "models": "Modelle",
+        "modelsHint": "Die Modell-ID ist der in Cursor angezeigte Name und muss anbieterübergreifend eindeutig sein; das Upstream-Modell ist der tatsächliche Modellname beim Anbieter.",
+        "addModel": "Modell hinzufügen",
+        "removeModel": "Modell entfernen",
+        "modelId": "In Cursor angezeigte Modell-ID",
+        "displayName": "Anzeigename",
+        "displayNamePlaceholder": "Mein Modell",
+        "upstreamModel": "Upstream-Modell",
+        "modelIdRequired": "Bitte Modell-ID eingeben.",
+        "upstreamModelRequired": "Bitte Upstream-Modell eingeben.",
+        "modelsRequired": "Mindestens ein Modell hinzufügen.",
+        "modelIdDuplicate": "Modell-IDs müssen eindeutig sein."
+      }
     }
   }
 }

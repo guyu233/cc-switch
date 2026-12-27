@@ -28,6 +28,7 @@ export interface SkillApps {
   codex: boolean;
   gemini: boolean;
   grokbuild?: boolean;
+  cursor?: boolean;
   opencode: boolean;
   openclaw: boolean;
   hermes: boolean;

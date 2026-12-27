@@ -65,6 +65,13 @@ function defaultFolderForApp(
       return "Library/Application Support/Claude-3p/configLibrary";
     return ".config/Claude-3p/configLibrary";
   }
+  // Cursor 的 settings.json 在平台各自的用户配置根下，不在 home 下的隐藏目录。
+  if (app === "cursor") {
+    if (home.includes("\\")) return "AppData/Roaming/Cursor/User";
+    if (home.startsWith("/Users/"))
+      return "Library/Application Support/Cursor/User";
+    return ".config/Cursor/User";
+  }
   return DIRECTORY_APP[app].defaultFolder;
 }
 

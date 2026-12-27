@@ -14,6 +14,7 @@ mod codex_login;
 pub(crate) mod codex_official_models;
 pub(crate) mod codex_terminal;
 pub(crate) mod copilot_direct;
+pub(crate) mod cursor_direct;
 mod editor_toml;
 mod endpoints;
 mod gemini_auth;
@@ -222,6 +223,7 @@ fn uses_native_lock(app_type: &AppType) -> bool {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::Agy
+            | AppType::Cursor
     )
 }
 
@@ -6424,6 +6426,10 @@ impl ProviderService {
 
     /// 新增供应商之前的规范化和校验，`add` 和 `add_without_switching` 共用。
     fn prepare_new_provider(app_type: &AppType, provider: &mut Provider) -> Result<(), AppError> {
+        // Cursor：补齐稳定 entryId、写入首个修订号（允许空模型草稿）。
+        if *app_type == AppType::Cursor {
+            cursor_direct::prepare_new(provider)?;
+        }
         // Normalize Claude model keys
         Self::normalize_provider_if_claude(app_type, provider);
         Self::validate_provider_settings(app_type, provider)?;
@@ -6639,6 +6645,12 @@ impl ProviderService {
                     return Ok(ProviderMutationResult {
                         client_config_changed: true,
                     });
+                }
+                AppType::Cursor => {
+                    // Cursor：行已存；新增供应商只重建无密钥目录快照，
+                    // 不自动切换 / 不改变「当前连接」（是否生效由供应商开关与模型勾选决定）。
+                    cursor_direct::rebuild_catalog(state.db.as_ref())?;
+                    return Ok(ProviderMutationResult::UNCHANGED);
                 }
                 AppType::ClaudeDesktop => {
                     // 要经路由的卡直连写不进去，路由模式下配置文件归路由那家：只存行。
@@ -7244,6 +7256,9 @@ impl ProviderService {
         // 字段会盖掉刚写的代理契约）。Codex 还要在锁里读旧行，看它是不是托管账号的行。
         let _switch_guard = lock_settled_holding_native(state, &app_type)?;
         let existing_provider = state.db.get_provider_by_id(&original_id, &app_type)?;
+        if app_type == AppType::Cursor {
+            cursor_direct::prepare_update(existing_provider.as_ref(), &mut provider)?;
+        }
         official_account_cards::ensure_official_binding_unchanged(
             &app_type,
             existing_provider.as_ref(),
@@ -7434,6 +7449,13 @@ impl ProviderService {
                 return Ok(ProviderMutationResult::UNCHANGED);
             }
             write_live_for_state(state, &app_type, &provider)?;
+            return Ok(ProviderMutationResult::UNCHANGED);
+        }
+
+        if matches!(app_type, AppType::Cursor) {
+            // Cursor：所有供应商一视同仁——行存好后重建无密钥目录快照。
+            state.db.save_provider(&app_type, &provider)?;
+            cursor_direct::rebuild_catalog(state.db.as_ref())?;
             return Ok(ProviderMutationResult::UNCHANGED);
         }
 
@@ -7810,6 +7832,13 @@ impl ProviderService {
                 remove_provider_from_live(&app_type, id)?;
             }
             state.db.delete_provider(&app_type, id)?;
+            return Ok(ProviderMutationResult::UNCHANGED);
+        }
+
+        // Cursor：删除这一行后重建目录（不像其他应用那样被「当前指针」挡住）。
+        if app_type == AppType::Cursor {
+            state.db.delete_provider(&app_type, id)?;
+            cursor_direct::rebuild_catalog(state.db.as_ref())?;
             return Ok(ProviderMutationResult::UNCHANGED);
         }
 
@@ -8267,6 +8296,11 @@ impl ProviderService {
         if matches!(app_type, AppType::GrokBuild) {
             return Self::switch_grok_direct(state, provider, providers);
         }
+        if matches!(app_type, AppType::Cursor) {
+            // Cursor 的「当前连接」只由接管开关决定，切换供应商不改变客户端。
+            cursor_direct::rebuild_catalog(state.db.as_ref())?;
+            return Ok(SwitchResult::default());
+        }
         if matches!(app_type, AppType::ClaudeDesktop) {
             return Self::switch_desktop_direct(state, provider);
         }
@@ -8625,7 +8659,8 @@ impl ProviderService {
             | AppType::Omp
             | AppType::Copilot
             | AppType::WorkBuddy
-            | AppType::Codebuddy => Ok(String::new()),
+            | AppType::Codebuddy
+            | AppType::Cursor => Ok(String::new()),
             AppType::ZCode | AppType::Qoder => Ok(String::new()),
         }
     }
@@ -8652,7 +8687,8 @@ impl ProviderService {
             | AppType::Omp
             | AppType::Copilot
             | AppType::WorkBuddy
-            | AppType::Codebuddy => Ok(String::new()),
+            | AppType::Codebuddy
+            | AppType::Cursor => Ok(String::new()),
             AppType::ZCode | AppType::Qoder => Ok(String::new()),
         }
     }
@@ -9468,6 +9504,9 @@ impl ProviderService {
             AppType::Qoder if qoder::is_official(provider) => {}
             AppType::Qoder => {
                 crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
+            }
+            AppType::Cursor => {
+                cursor_direct::validate_provider_row(provider)?;
             }
         }
 

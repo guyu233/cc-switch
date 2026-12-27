@@ -143,7 +143,7 @@ export const settingsApi = {
 
   /** 只查应用本体在不在，不看配置文件。 */
   async isDesktopAppInstalled(
-    appId: "workbuddy" | "zcode",
+    appId: "workbuddy" | "zcode" | "cursor",
     workbuddyEdition?: WorkBuddyEdition,
   ): Promise<boolean> {
     return await invoke("is_desktop_app_installed", {

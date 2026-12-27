@@ -128,11 +128,13 @@ import {
 type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
+  | { kind: "cursor" }
   | { kind: "workbuddy" }
   | { kind: "zcode" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
+  ["cursor", { kind: "cursor" }],
   ["workbuddy", { kind: "workbuddy" }],
   ["zcode", { kind: "zcode" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
@@ -152,11 +154,13 @@ type RowSection = {
 const rowKey = (row: Row): AppId =>
   row.kind === "desktop"
     ? "claude-desktop"
-    : row.kind === "workbuddy"
-      ? "workbuddy"
-      : row.kind === "zcode"
-        ? "zcode"
-        : TOOL_APP_IDS[row.tool];
+    : row.kind === "cursor"
+      ? "cursor"
+      : row.kind === "workbuddy"
+        ? "workbuddy"
+        : row.kind === "zcode"
+          ? "zcode"
+          : TOOL_APP_IDS[row.tool];
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -356,6 +360,11 @@ export function AppsPage() {
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
+    staleTime: 30_000,
+  });
+  const { data: cursorStatus } = useQuery({
+    queryKey: ["config-status", "cursor"],
+    queryFn: () => getDesktopAppStatus("cursor"),
     staleTime: 30_000,
   });
   const {
@@ -657,7 +666,24 @@ export function AppsPage() {
     );
 
   const renderRow = (row: Row, section: RowSection["key"]) =>
-    row.kind === "zcode" ? (
+    row.kind === "cursor" ? (
+      <AppRow
+        key="cursor"
+        app="cursor"
+        name={<span className="truncate">{APP_DISPLAY_NAME.cursor}</span>}
+        version={
+          <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+            {cursorStatus?.connected
+              ? t("appsPage.desktopConnected")
+              : notConnectedLabel(section)}
+            <HelpTip title={APP_DISPLAY_NAME.cursor} align="end">
+              {t("appsPage.cursorHelp")}
+            </HelpTip>
+          </span>
+        }
+        visibility={visibilitySwitch("cursor")}
+      />
+    ) : row.kind === "zcode" ? (
       <AppRow
         key="zcode"
         app="zcode"

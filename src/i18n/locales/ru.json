@@ -311,7 +311,8 @@
     "formSubtitleStack": "{{app}} (режим агрегации)",
     "editCurrentNoticeFile": "Это используемый провайдер. При сохранении изменения записываются в",
     "editCurrentNoticeFileEnd": " сразу; следующий запрос уже использует их.",
-    "editCurrentNotice": "Это используемый провайдер. Сохранение вступает в силу сразу: следующий запрос использует новые настройки."
+    "editCurrentNotice": "Это используемый провайдер. Сохранение вступает в силу сразу: следующий запрос использует новые настройки.",
+    "editCurrentNoticeCursor": "Это активный провайдер. Сохранение сразу обновит конфигурацию шлюза и вступит в силу после перезапуска Cursor."
   },
   "codex": {
     "openAiAccount": "Аккаунт OpenAI",
@@ -404,7 +405,8 @@
       "migrationFinished": "Перенесено старых сессий: {{count}}. Перезапустите Codex, чтобы продолжить их.",
       "migrationFailed": "Не удалось перенести старые сессии: {{error}}. CC Switch повторит попытку при следующем запуске."
     },
-    "agyRestartRequired": "Переключено. Новые сеансы agy используют его сразу; чтобы изменения вступили в силу в настольном приложении Antigravity, перезапустите его"
+    "agyRestartRequired": "Переключено. Новые сеансы agy используют его сразу; чтобы изменения вступили в силу в настольном приложении Antigravity, перезапустите его",
+    "cursorRestartRequired": "Переключение выполнено. Перезапустите Cursor, чтобы применить изменения."
   },
   "confirm": {
     "deleteProvider": "Удалить провайдера",
@@ -1194,7 +1196,8 @@
         "invalidResponse": "Сервис вернул неверные данные",
         "unavailable": "Сервис не смог предоставить данные"
       }
-    }
+    },
+    "browsePlaceholderCursor": "например, %APPDATA%/Cursor/User"
   },
   "apps": {
     "claude": "Claude",
@@ -3981,7 +3984,8 @@
     "wslFlag": "Флаг",
     "otherInstalls": "Других установок: {{count}}",
     "otherInstallsUpdatable": "Других установок: {{count}}, можно обновить: {{updatable}}",
-    "installsFound": "Найдено установок: {{count}}"
+    "installsFound": "Найдено установок: {{count}}",
+    "cursorHelp": "Cursor — это настольное приложение, его нельзя установить или обновить здесь, оно обновляется само. CC Switch управляет его провайдерами и может перехватывать запросы через локальный прокси (см. вкладку «Перехват» на странице Cursor)."
   },
   "appPage": {
     "moreActions": "Другие действия для {{name}}",
@@ -4003,7 +4007,8 @@
       "confirmRestartMessage": "Закрытие {{name}} прервёт выполняющиеся задачи. Продолжить и перезапустить сейчас?",
       "confirmRestart": "Перезапустить",
       "dontAskAgain": "Больше не спрашивать"
-    }
+    },
+    "takeover": "Перехват"
   },
   "mode": {
     "tabsLabel": "Режим подключения",
@@ -5257,6 +5262,279 @@
       "collectFirst": "В Qoder выполнен вход как {{name}}, и этот аккаунт ещё не сохранён. Переключение перезапишет вход, поэтому сначала сохраните его в центре авторизации.",
       "removeHint": "Qoder может быть авторизован только в одном аккаунте. Добавьте другую официальную карточку, чтобы переключиться",
       "statusLoading": "Загрузка аккаунтов…"
+    }
+  },
+  "cursorGateway": {
+    "beta": "Локальный шлюз",
+    "intro": "Take over Cursor traffic through a local MITM proxy: publish your own provider models into Cursor's model list and run inference with your own API keys; login, usage, marketplace and other traffic pass through untouched.",
+    "footnote": "При перехвате CC Switch управляет только пятью ключами Cursor settings.json: http.proxy, http.proxyKerberosServicePrincipal, http.proxySupport, http.experimental.systemCertificatesV2, cursorAgentHost.remoteInferenceRoute. http.noProxy не трогается, HTTP/2 по умолчанию сохраняется. При восстановлении сравниваются исходное / последнее записанное / текущее значения; пользовательские изменения сохраняются, конфликты сообщаются. Перезапустите Cursor после включения или восстановления.",
+    "platformNote": "Статус первого выпуска для macOS / Linux: совместимо по умолчанию, ожидается проверка по отзывам пользователей (записи приёмки на реальных устройствах пока нет).",
+    "mode": {
+      "switcherAria": "Представления «Напрямую / Перехват»",
+      "direct": "Напрямую",
+      "takeover": "Перехват",
+      "directTitle": "Напрямую (официальное подключение)",
+      "directDescription": "Cursor использует официальное подключение. Это представление только показывает состояние; переключение вида подключение не меняет. Настройки Cursor записываются только после подтверждения «Включить перехват».",
+      "takeoverDescription": "Выберите доступные собственные модели: слева провайдеры, справа каталог моделей. Просмотр, сохранение и отмена не меняют подключение; только «Просмотр выбранных → Включить перехват» пишет в Cursor."
+    },
+    "lifecycle": {
+      "not_installed": "Cursor не установлен",
+      "installed": "Установлен · не настроен",
+      "config_only": "Есть только файл настроек",
+      "providers_configured": "Провайдеры настроены · перехват выключен",
+      "takeover_enabled": "Перехват включён",
+      "runtime_error": "Ошибка: настройки управляются, но локальная служба не запущена",
+      "pending_restore": "Ожидает восстановления: конфликты или незавершённое восстановление",
+      "restored": "Восстановлено напрямую"
+    },
+    "networkPreference": {
+      "http2_default": "HTTP/2 (по умолчанию)",
+      "http1_1": "HTTP/1.1 (выбор пользователя)",
+      "unknown": "Неизвестно"
+    },
+    "banners": {
+      "notInstalled": "Установка Cursor не обнаружена. Провайдеров и модели можно настроить сейчас, а перехват включить после установки.",
+      "runtimeError": "Настройки Cursor всё ещё указывают на локальный шлюз, но служба не запущена — Cursor не может подключиться. Сначала восстановите прямое подключение.",
+      "pendingRestore": "Конфликт управляемых настроек: {{keys}}. Ключи изменены извне; ваши значения сохранены, локальная служба продолжает работать.",
+      "migrationNeeded": "Найдены данные старого прототипа. Сначала посмотрите предпросмотр и подтвердите миграцию (перехват не включается автоматически)."
+    },
+    "actions": {
+      "checkStatus": "Проверить состояние",
+      "diagnostics": "Диагностика",
+      "restoreDirect": "Вернуть напрямую",
+      "retryRestore": "Повторить восстановление",
+      "forceRestore": "Принудительно вернуть напрямую",
+      "addProvider": "Добавить провайдера",
+      "previewSelected": "Просмотр выбранных ({{count}})",
+      "enableTakeover": "Включить перехват…",
+      "editConnection": "Изменить подключение",
+      "refreshCandidates": "Обновить кандидатов",
+      "manualAdd": "Добавить вручную",
+      "deleteProvider": "Удалить провайдера"
+    },
+    "status": {
+      "connection": "Текущее подключение",
+      "networkPreference": "Сетевые предпочтения (не фактический протокол)",
+      "publishedModels": "Выбранные модели в каталоге",
+      "ca": "Локальный корневой CA",
+      "caTrusted": "Установлен и доверен",
+      "caUntrusted": "Создан, ещё не доверен",
+      "caMissing": "Ещё не создан",
+      "settings": "Настройки клиента",
+      "settingsApplied": "Управляется CC Switch",
+      "settingsConflict": "Конфликт: управляемые ключи изменены извне",
+      "settingsDisabled": "Не управляется",
+      "proxy": "Локальный прокси",
+      "proxyStopped": "Не запущен",
+      "models": "Опубликованные модели",
+      "modelCount": "{{count}} моделей",
+      "lastRestoredAt": "Последнее восстановление напрямую: {{time}}"
+    },
+    "providers": {
+      "title": "Провайдеры",
+      "allSelected": "Все выбранные модели",
+      "noProvidersHint": "Провайдеров пока нет. Нажмите «Добавить провайдера».",
+      "enableAria": "Включить или отключить провайдера {{name}}",
+      "enabled": "Включён",
+      "disabled": "Отключён",
+      "revision": "Ревизия каталога r{{revision}}"
+    },
+    "protocol": {
+      "openai_chat": "OpenAI Chat",
+      "openai_responses": "OpenAI Responses",
+      "anthropic_messages": "Anthropic Messages",
+      "gemini_native": "Gemini нативный"
+    },
+    "models": {
+      "title": "Каталог моделей",
+      "aliasConflicts": "{{count}} групп одинаковых псевдонимов у разных провайдеров разведены автоматически",
+      "toggleAria": "Выбрать или снять модель {{name}}",
+      "contextShort": "контекст {{value}}",
+      "pendingValidation": "Ждёт проверки",
+      "available": "Доступна",
+      "test": "Тест",
+      "settings": "Доп. настройки",
+      "searchPlaceholder": "Поиск модели / upstream ID / провайдера",
+      "all": "Все",
+      "selected": "Выбранные",
+      "selectAll": "Выбрать все",
+      "clearAll": "Снять все",
+      "discoveryError": "Ошибка обновления (прежние кандидаты сохранены): {{error}}",
+      "discoveryStale": "Адрес или ключ изменились — прежние кандидаты устарели. Обновите снова.",
+      "emptyHint": "Моделей пока нет. Нажмите «Обновить кандидатов» или «Добавить вручную».",
+      "noMatch": "Нет подходящих моделей.",
+      "candidates": "Новые кандидаты ({{count}})",
+      "fetchedAt": "Последний успех {{time}}",
+      "candidatesHint": "Кандидаты не включаются автоматически; нажмите, чтобы добавить (снятие флажка не удаляет запись).",
+      "allSelectedHint": "Выбранные и действующие модели всех провайдеров ({{count}})."
+    },
+    "modelStatus": {
+      "model_disabled": "Not selected",
+      "provider_disabled": "Provider disabled",
+      "missing_base_url": "Missing base URL",
+      "invalid_base_url": "Invalid base URL",
+      "missing_credentials": "Missing API key",
+      "no_models": "No models",
+      "missing_upstream_model": "Missing upstream model",
+      "missing_alias": "Missing model alias",
+      "invalid_settings": "Settings cannot be parsed",
+      "provider_missing": "Source provider deleted",
+      "excluded": "Not effective"
+    },
+    "providerDialog": {
+      "addTitle": "Добавить провайдера Cursor",
+      "editTitle": "Изменить подключение",
+      "description": "Провайдеры принадлежат только Cursor и не читают других приложений. Пресеты задают лишь значения по умолчанию, протокол выбирается явно.",
+      "name": "Название",
+      "preset": "Пресет",
+      "presetCustom": "Свой",
+      "protocol": "Протокол",
+      "baseUrl": "Base URL",
+      "fullUrl": "Base URL — это полный адрес (пути не добавляются)",
+      "apiKey": "API-ключ",
+      "apiKeyKeep": "Оставьте пустым, чтобы сохранить текущий ключ",
+      "clearApiKey": "Удалить сохранённый API-ключ",
+      "apiKeyHint": "Списки показывают только наличие ключа; сам ключ не возвращается.",
+      "save": "Сохранить",
+      "nameRequired": "Введите название",
+      "baseUrlInvalid": "Base URL должен начинаться с http:// или https://"
+    },
+    "modelDialog": {
+      "addTitle": "Добавить модель вручную",
+      "editTitle": "Расширенные настройки модели",
+      "description": "Модели отслеживаются по стабильному ID записи; переименование не влияет на других провайдеров.",
+      "alias": "Псевдоним модели (имя в Cursor)",
+      "aliasHint": "Одинаковые псевдонимы у разных провайдеров получат имя провайдера.",
+      "displayName": "Отображаемое имя",
+      "upstreamModel": "ID upstream-модели",
+      "contextWindow": "Окно контекста",
+      "maxOutputTokens": "Макс. выходных токенов",
+      "reasoningEffort": "Усилие рассуждения",
+      "effortDefault": "Не задано",
+      "effortLow": "Низкое",
+      "effortMedium": "Среднее",
+      "effortHigh": "Высокое",
+      "capImages": "Ввод изображений",
+      "capThinking": "Мышление / рассуждение",
+      "capTools": "Вызов инструментов",
+      "capUnknown": "Неизвестно (не объявлено)",
+      "capYes": "Поддерживается",
+      "capNo": "Не поддерживается",
+      "capabilitiesHint": "Невыясненные возможности остаются неизвестными; неподдерживаемые параметры указываются явно.",
+      "notes": "Заметки",
+      "required": "Нужны псевдоним и ID upstream-модели",
+      "numberInvalid": "Введите положительное целое или оставьте пустым",
+      "remove": "Удалить эту модель",
+      "save": "Сохранить"
+    },
+    "preview": {
+      "title": "Просмотр выбранных",
+      "description": "Ниже каталог моделей и причины исключения, которые будут опубликованы в Cursor после включения перехвата. До подтверждения ничего не пишется.",
+      "noModels": "Нет выбранных действующих моделей. Сначала выберите или добавьте модели.",
+      "willPublish": "Будет опубликовано",
+      "excludedTitle": "Исключённые элементы",
+      "aliasConflictTitle": "Одинаковые псевдонимы у разных провайдеров (разведены по источнику, без догадок):",
+      "restartNote": "После включения или восстановления перезапустите Cursor.",
+      "http2Note": "HTTP/2 сохраняется по умолчанию, сетевые предпочтения не меняются; фактический протокол — в диагностике.",
+      "usageNote": "Реальные запросы пишутся со стабильным ID модели и источником провайдера; тестовые — только в диагностику.",
+      "revision": "Ревизия каталога {{revision}}",
+      "count": "Выбрано моделей: {{count}}",
+      "confirmEnable": "Включить перехват"
+    },
+    "diagnostics": {
+      "title": "Диагностика Cursor",
+      "description": "Фактическое состояние, протоколы и обезличенные записи (без ключей, диалогов и изображений).",
+      "loading": "Загрузка…",
+      "statusTitle": "Фактическое состояние",
+      "lifecycle": "Состояние жизненного цикла",
+      "settingsState": "Управляемые настройки",
+      "proxy": "Local proxy",
+      "settingsPath": "Файл настроек Cursor",
+      "lastRestoredAt": "Последнее восстановление напрямую",
+      "protocolHint": "Сетевые предпочтения — только настройка пользователя; протокол клиента наблюдается на прокси-соединении, протокол upstream — лишь результат теста провайдера. Upstream HTTP/2 не доказывает HTTP/2 клиента; при невозможности наблюдения — unknown.",
+      "caTitle": "Локальный корневой CA",
+      "recordsTitle": "Записи диагностики",
+      "copyReport": "Копировать обезличенный отчёт",
+      "clear": "Очистить",
+      "empty": "Записей диагностики пока нет.",
+      "clientProtocol": "клиент {{value}}",
+      "upstreamProtocol": "upstream {{value}}",
+      "reportCopied": "Обезличенный отчёт скопирован",
+      "reportCopyFailed": "Не удалось скопировать в буфер обмена",
+      "cleared": "Записи диагностики очищены"
+    },
+    "ca": {
+      "install": "Установить сертификат",
+      "installed": "Локальный корневой CA установлен",
+      "installFailed": "Не удалось установить сертификат: {{error}}",
+      "remove": "Убрать доверие",
+      "removed": "Локальный корневой CA удалён из хранилища доверия",
+      "removeFailed": "Не удалось удалить сертификат: {{error}}",
+      "export": "Копировать сертификат (PEM)",
+      "copied": "Сертификат скопирован в буфер обмена",
+      "copyFailed": "Не удалось скопировать в буфер обмена",
+      "exportFailed": "Не удалось экспортировать сертификат: {{error}}"
+    },
+    "takeover": {
+      "title": "Takeover",
+      "description": "Start the local proxy and route Cursor through it; only *.cursor.sh is decrypted, everything else is tunnelled.",
+      "switchAria": "Toggle Cursor takeover",
+      "needsCa": "Install and trust the local root CA first — takeover needs it to decrypt Cursor's HTTPS traffic.",
+      "enabled": "Перехват Cursor включён",
+      "disabled": "Восстановлено напрямую; перехват выключен",
+      "enableFailed": "Не удалось включить перехват: {{error}}",
+      "disableFailed": "Не удалось восстановить напрямую: {{error}}",
+      "forceDisabled": "Принудительно восстановлено напрямую",
+      "restartHint": "Перезапустите Cursor для применения.",
+      "noProvider": "Доступных моделей пока нет."
+    },
+    "toast": {
+      "saved": "Сохранено",
+      "deleted": "Удалено",
+      "discovered": "Найдено кандидатов: {{count}}",
+      "discoverFailed": "Не удалось обновить кандидатов (прежние сохранены): {{error}}",
+      "testOk": "Тест модели пройден ({{ms}} мс · upstream {{protocol}})",
+      "testFailed": "Тест модели не пройден: {{error}}",
+      "selfCheckOk": "Локальная самопроверка пройдена (запрос к модели не выполнялся)",
+      "selfCheckIssues": "Самопроверка нашла проблемы; смотрите диагностику"
+    },
+    "migration": {
+      "open": "Просмотр миграции",
+      "title": "Миграция данных старого прототипа",
+      "description": "Чтение → предпросмотр различий → подтверждение → запись версионированной структуры и проверка. Сначала создаётся точка отката; миграция никогда не включает перехват.",
+      "scanning": "Сканирование…",
+      "notNeeded": "Мигрировать нечего.",
+      "selected": "Выбрано по умолчанию",
+      "unselected": "Сохранено, но не выбрано",
+      "orphans": "Провайдеры в старом реестре без записи в БД (только отчёт): {{list}}",
+      "takeoverNote": "Перехват автоматически не включается, сетевые настройки Cursor не меняются.",
+      "currentProvider": "Старый текущий провайдер: {{id}}",
+      "rollback": "Откатить миграцию",
+      "apply": "Подтвердить миграцию",
+      "applied": "Мигрировано провайдеров: {{count}}",
+      "rolledBack": "Откачено провайдеров: {{count}}"
+    }
+  },
+  "cursor": {
+    "gateway": {
+      "form": {
+        "baseUrl": "Base URL",
+        "baseUrlHint": "Запросы отправляются на {baseUrl}/chat/completions; укажите путь с версией, например .../v1",
+        "baseUrlInvalid": "Base URL должен начинаться с http:// или https://.",
+        "apiKeyRequired": "Введите API-ключ.",
+        "models": "Модели",
+        "modelsHint": "ID модели — это имя, видимое в Cursor; оно должно быть уникальным среди провайдеров. Исходная модель — реальное имя модели, отправляемое провайдеру.",
+        "addModel": "Добавить модель",
+        "removeModel": "Удалить модель",
+        "modelId": "ID модели в Cursor",
+        "displayName": "Отображаемое имя",
+        "displayNamePlaceholder": "Моя модель",
+        "upstreamModel": "Исходная модель",
+        "modelIdRequired": "Введите ID модели.",
+        "upstreamModelRequired": "Введите исходную модель.",
+        "modelsRequired": "Добавьте хотя бы одну модель.",
+        "modelIdDuplicate": "ID моделей не должны повторяться."
+      }
     }
   }
 }

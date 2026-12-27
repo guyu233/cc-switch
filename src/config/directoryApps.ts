@@ -45,6 +45,13 @@ export const DIRECTORY_APPS = [
     syncsLive: true,
   },
   {
+    app: "cursor",
+    field: "cursorConfigDir",
+    defaultFolder: "Cursor/User",
+    placeholderKey: "settings.browsePlaceholderCursor",
+    syncsLive: true,
+  },
+  {
     app: "opencode",
     field: "opencodeConfigDir",
     defaultFolder: ".config/opencode",

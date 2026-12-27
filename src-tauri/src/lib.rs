@@ -17,6 +17,7 @@ mod commands;
 mod config;
 mod copilot_config;
 mod copilot_vscode;
+pub mod cursor_gateway;
 mod database;
 mod deeplink;
 mod desktop_app;
@@ -1339,10 +1340,21 @@ pub fn run() {
                 app.handle().clone(),
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
+            let cursor_db = (*app_state.db).clone();
             app.manage(app_state);
             app.manage(services::desktop_app::DesktopApps::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
+            let cursor_gateway = Arc::new(cursor_gateway::takeover::CursorGateway::with_db(
+                config::get_app_config_dir(),
+                cursor_db,
+            ));
+            // 启动自愈：从数据库行重建无密钥目录快照；再只读检查遗留的接管状态（有未完成还原时记诊断，不自动重启接管）。
+            if let Err(error) = cursor_gateway.refresh_catalog() {
+                log::warn!("[CursorGateway] 启动时重建目录失败: {error}");
+            }
+            cursor_gateway.startup_check();
+            app.manage(cursor_gateway::commands::CursorGatewayState(cursor_gateway));
 
             // 初始化 SkillService
             let skill_service = SkillService::new();
@@ -2085,6 +2097,30 @@ pub fn run() {
             commands::delete_daily_memory_file,
             commands::search_daily_memory_files,
             commands::open_workspace_directory,
+            cursor_gateway::commands::cursor_gateway_status,
+            cursor_gateway::commands::cursor_gateway_install_ca,
+            cursor_gateway::commands::cursor_gateway_remove_ca,
+            cursor_gateway::commands::cursor_gateway_export_ca,
+            cursor_gateway::commands::cursor_gateway_enable,
+            cursor_gateway::commands::cursor_gateway_disable,
+            cursor_gateway::commands::cursor_gateway_disable_force,
+            cursor_gateway::commands::cursor_gateway_self_check,
+            cursor_gateway::commands::cursor_gateway_diagnostics,
+            cursor_gateway::commands::cursor_gateway_clear_diagnostics,
+            cursor_gateway::commands::cursor_gateway_export_report,
+            cursor_gateway::commands::cursor_catalog_view,
+            cursor_gateway::commands::cursor_catalog_protocol_presets,
+            cursor_gateway::commands::cursor_catalog_save_provider,
+            cursor_gateway::commands::cursor_catalog_set_provider_enabled,
+            cursor_gateway::commands::cursor_catalog_delete_provider,
+            cursor_gateway::commands::cursor_catalog_upsert_model,
+            cursor_gateway::commands::cursor_catalog_set_model_enabled,
+            cursor_gateway::commands::cursor_catalog_delete_model,
+            cursor_gateway::commands::cursor_catalog_discover,
+            cursor_gateway::commands::cursor_catalog_test_model,
+            cursor_gateway::commands::cursor_gateway_migration_preview,
+            cursor_gateway::commands::cursor_gateway_migration_apply,
+            cursor_gateway::commands::cursor_gateway_migration_rollback,
         ]);
 
     let app = builder
@@ -2205,6 +2241,11 @@ pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     // 「添加账号」登到一半就退出：写回被临时清空的 agy 登录
     if let Some(agy) = app_handle.try_state::<commands::AgyAccountState>() {
         agy.0.abandon_pending_logins().await;
+    }
+    // Cursor 接管：先还原 settings.json 的托管键并读回校验，再停本地代理，
+    // 最后才释放共享服务；有外部修改冲突时保留用户值并记诊断，不覆盖。
+    if let Some(gateway) = app_handle.try_state::<cursor_gateway::commands::CursorGatewayState>() {
+        gateway.0.shutdown_for_exit().await;
     }
     if let Some(state) = app_handle.try_state::<store::AppState>() {
         crate::mode::controller::detach_all(state.inner()).await;

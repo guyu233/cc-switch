@@ -311,7 +311,8 @@
     "formSubtitleStack": "{{app}}（集約モード）",
     "editCurrentNoticeFile": "使用中のプロバイダーです。保存するとすぐに",
     "editCurrentNoticeFileEnd": " に書き込まれ、次のリクエストから反映されます。",
-    "editCurrentNotice": "使用中のプロバイダーです。保存するとすぐに反映され、次のリクエストから新しい設定が使われます。"
+    "editCurrentNotice": "使用中のプロバイダーです。保存するとすぐに反映され、次のリクエストから新しい設定が使われます。",
+    "editCurrentNoticeCursor": "これは現在有効なプロバイダーです。保存するとゲートウェイの設定がすぐに更新され、Cursor の再起動後に反映されます。"
   },
   "codex": {
     "openAiAccount": "OpenAI アカウント",
@@ -404,7 +405,8 @@
       "migrationFinished": "古いセッションを {{count}} 件移行しました。Codex を再起動すると続けられます。",
       "migrationFailed": "古いセッションの移行に失敗しました：{{error}}。次回 CC Switch の起動時に自動で再試行します。"
     },
-    "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます"
+    "agyRestartRequired": "切り替えました。新しく起動した agy にはすぐ反映されます。Antigravity デスクトップ版は再起動後に反映されます",
+    "cursorRestartRequired": "切り替えました。反映するには Cursor を再起動してください"
   },
   "confirm": {
     "deleteProvider": "プロバイダーを削除",
@@ -1194,7 +1196,8 @@
         "invalidResponse": "サービスが無効なデータを返しました",
         "unavailable": "サービスからデータを取得できません"
       }
-    }
+    },
+    "browsePlaceholderCursor": "例: %APPDATA%/Cursor/User"
   },
   "apps": {
     "claude": "Claude",
@@ -3981,7 +3984,8 @@
     "wslFlag": "フラグ",
     "otherInstalls": "ほかに {{count}} 件のインストール",
     "otherInstallsUpdatable": "ほかに {{count}} 件のインストール（{{updatable}} 件を更新可能）",
-    "installsFound": "{{count}} 件のインストールを検出"
+    "installsFound": "{{count}} 件のインストールを検出",
+    "cursorHelp": "Cursor はデスクトップアプリのため、ここではインストールやアップデートはできません（自動更新されます）。CC Switch はプロバイダーを管理し、Cursor ページの「接管」タブからローカルプロキシ経由でリクエストを接管できます。"
   },
   "appPage": {
     "moreActions": "{{name}} のその他の操作",
@@ -4003,7 +4007,8 @@
       "confirmRestartMessage": "{{name}} を終了すると実行中のタスクが中断されます。このまま再起動しますか？",
       "confirmRestart": "再起動",
       "dontAskAgain": "次回から表示しない"
-    }
+    },
+    "takeover": "接管"
   },
   "mode": {
     "tabsLabel": "接続モード",
@@ -5257,6 +5262,279 @@
       "collectFirst": "Qoder は未登録の {{name}} でログイン中です。切り替えるとこのログインが上書きされるため、先に認証センターで登録してください。",
       "removeHint": "Qoder は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
       "statusLoading": "アカウントを読み込み中…"
+    }
+  },
+  "cursorGateway": {
+    "beta": "ローカルゲートウェイ",
+    "intro": "Take over Cursor traffic through a local MITM proxy: publish your own provider models into Cursor's model list and run inference with your own API keys; login, usage, marketplace and other traffic pass through untouched.",
+    "footnote": "テイクオーバー中に CC Switch が管理する Cursor settings.json のキーは 5 つだけです：http.proxy、http.proxyKerberosServicePrincipal、http.proxySupport、http.experimental.systemCertificatesV2、cursorAgentHost.remoteInferenceRoute。http.noProxy には触れず、HTTP/2 も既定で有効のままです。復元時は「元の値 / 最後に書き込んだ値 / 現在の値」を比較し、外部で変更された値は保持して競合として報告します。有効化・復元後は Cursor を再起動してください。",
+    "platformNote": "macOS / Linux の初回リリース状態：デフォルト互換、ユーザーフィードバックによる検証待ち（実機での受け入れ記録は未完了）。",
+    "mode": {
+      "switcherAria": "直接 / テイクオーバー表示",
+      "direct": "直接",
+      "takeover": "テイクオーバー",
+      "directTitle": "直接（公式接続）",
+      "directDescription": "Cursor は公式の直接接続を使用中です。この画面は状態の表示のみで、切り替えても接続は変わりません。Cursor に書き込むのは「テイクオーバーを有効化」を確認したときだけです。",
+      "takeoverDescription": "利用できる自前モデルを設定します：左がプロバイダー、右がモデルカタログ。閲覧・保存・キャンセルで接続は変わりません。「選択をプレビュー → テイクオーバーを有効化」でのみ Cursor に書き込みます。"
+    },
+    "lifecycle": {
+      "not_installed": "Cursor 未インストール",
+      "installed": "インストール済み・未設定",
+      "config_only": "設定ファイルのみ",
+      "providers_configured": "プロバイダー設定済み・テイクオーバー無効",
+      "takeover_enabled": "テイクオーバー有効",
+      "runtime_error": "実行エラー：設定は管理中のままローカルサービスが停止",
+      "pending_restore": "復元待ち：競合または未完了の復元",
+      "restored": "直接接続に復元済み"
+    },
+    "networkPreference": {
+      "http2_default": "HTTP/2（既定）",
+      "http1_1": "HTTP/1.1（ユーザー選択）",
+      "unknown": "不明"
+    },
+    "banners": {
+      "notInstalled": "Cursor のインストールが検出されません。先にプロバイダーとモデルを設定し、インストール後にテイクオーバーを有効化できます。",
+      "runtimeError": "Cursor の設定はまだローカルゲートウェイを指していますが、ローカルサービスが動作していません。直接接続に復元してから再有効化してください。",
+      "pendingRestore": "管理設定の競合が残っています：{{keys}}。外部で変更されたためあなたの値を保持し、ローカルサービスは停止していません。",
+      "migrationNeeded": "旧プロトタイプのデータが見つかりました。先にプレビューして移行を確認してください（テイクオーバーは自動で有効になりません）。"
+    },
+    "actions": {
+      "checkStatus": "状態を確認",
+      "diagnostics": "診断",
+      "restoreDirect": "直接接続に復元",
+      "retryRestore": "復元を再試行",
+      "forceRestore": "強制的に直接接続へ復元",
+      "addProvider": "プロバイダーを追加",
+      "previewSelected": "選択をプレビュー（{{count}}）",
+      "enableTakeover": "テイクオーバーを有効化…",
+      "editConnection": "接続を編集",
+      "refreshCandidates": "候補を更新",
+      "manualAdd": "手動で追加",
+      "deleteProvider": "プロバイダーを削除"
+    },
+    "status": {
+      "connection": "現在の接続",
+      "networkPreference": "ネットワーク設定（実際のプロトコルではありません）",
+      "publishedModels": "カタログ内の選択モデル",
+      "ca": "ローカルルート CA",
+      "caTrusted": "インストール済み・信頼済み",
+      "caUntrusted": "生成済み・未信頼",
+      "caMissing": "未生成",
+      "settings": "クライアント設定",
+      "settingsApplied": "CC Switch が管理中",
+      "settingsConflict": "競合：管理キーが外部で変更されました",
+      "settingsDisabled": "未管理",
+      "proxy": "ローカルプロキシ",
+      "proxyStopped": "停止中",
+      "models": "公開モデル",
+      "modelCount": "{{count}} モデル",
+      "lastRestoredAt": "最後に直接接続へ復元：{{time}}"
+    },
+    "providers": {
+      "title": "プロバイダー",
+      "allSelected": "選択済みモデルすべて",
+      "noProvidersHint": "プロバイダーがありません。「プロバイダーを追加」から始めてください。",
+      "enableAria": "プロバイダー {{name}} を有効/無効にする",
+      "enabled": "有効",
+      "disabled": "無効",
+      "revision": "カタログ改訂 r{{revision}}"
+    },
+    "protocol": {
+      "openai_chat": "OpenAI Chat",
+      "openai_responses": "OpenAI Responses",
+      "anthropic_messages": "Anthropic Messages",
+      "gemini_native": "Gemini ネイティブ"
+    },
+    "models": {
+      "title": "モデルカタログ",
+      "aliasConflicts": "プロバイダー横断の同名エイリアス {{count}} 組を自動で区別しました",
+      "toggleAria": "モデル {{name}} を選択/解除",
+      "contextShort": "コンテキスト {{value}}",
+      "pendingValidation": "要確認",
+      "available": "利用可能",
+      "test": "テスト",
+      "settings": "詳細設定",
+      "searchPlaceholder": "モデル / 上流 ID / プロバイダーを検索",
+      "all": "すべて",
+      "selected": "選択済み",
+      "selectAll": "すべて選択",
+      "clearAll": "すべて解除",
+      "discoveryError": "更新失敗（前回の候補を保持）：{{error}}",
+      "discoveryStale": "URL または認証情報が変わったため前回の候補は要検証です。再更新してください。",
+      "emptyHint": "モデルがありません。「候補を更新」または「手動で追加」をクリックしてください。",
+      "noMatch": "一致するモデルがありません。",
+      "candidates": "新しく見つかった候補（{{count}}）",
+      "fetchedAt": "前回成功 {{time}}",
+      "candidatesHint": "候補は自動で有効になりません。クリックすると設定済みモデルに追加されます（チェック解除で削除はされません）。",
+      "allSelectedHint": "全プロバイダーの選択済み・有効なモデル（{{count}}）。"
+    },
+    "modelStatus": {
+      "model_disabled": "Not selected",
+      "provider_disabled": "Provider disabled",
+      "missing_base_url": "Missing base URL",
+      "invalid_base_url": "Invalid base URL",
+      "missing_credentials": "Missing API key",
+      "no_models": "No models",
+      "missing_upstream_model": "Missing upstream model",
+      "missing_alias": "Missing model alias",
+      "invalid_settings": "Settings cannot be parsed",
+      "provider_missing": "Source provider deleted",
+      "excluded": "Not effective"
+    },
+    "providerDialog": {
+      "addTitle": "Cursor プロバイダーを追加",
+      "editTitle": "接続を編集",
+      "description": "プロバイダーは Cursor 専用で、他のアプリのプロバイダーや認証情報には触れません。プリセットは既定値のみ、プロトコルは明示的に選択します。",
+      "name": "名前",
+      "preset": "プリセット",
+      "presetCustom": "カスタム",
+      "protocol": "プロトコル",
+      "baseUrl": "ベース URL",
+      "fullUrl": "Base URL が完全なエンドポイント（パスを追加しない）",
+      "apiKey": "API キー",
+      "apiKeyKeep": "空欄なら既存のキーを保持",
+      "clearApiKey": "保存済みの API キーを削除",
+      "apiKeyHint": "一覧とカタログは設定済みかどうかだけを表示し、キーは返しません。",
+      "save": "保存",
+      "nameRequired": "名前を入力してください",
+      "baseUrlInvalid": "ベース URL は http:// または https:// で始まる必要があります"
+    },
+    "modelDialog": {
+      "addTitle": "モデルを手動追加",
+      "editTitle": "モデル詳細設定",
+      "description": "モデルは安定したレコード ID で管理され、表示名やエイリアスの変更は他のプロバイダーに影響しません。",
+      "alias": "モデルエイリアス（Cursor で表示される名前）",
+      "aliasHint": "プロバイダーをまたいで同名の場合、プロバイダー名が自動で付きます。",
+      "displayName": "表示名",
+      "upstreamModel": "上流モデル ID",
+      "contextWindow": "コンテキストウィンドウ",
+      "maxOutputTokens": "最大出力トークン",
+      "reasoningEffort": "推論強度",
+      "effortDefault": "未設定",
+      "effortLow": "低",
+      "effortMedium": "中",
+      "effortHigh": "高",
+      "capImages": "画像入力",
+      "capThinking": "思考 / 推論",
+      "capTools": "ツール呼び出し",
+      "capUnknown": "不明（宣言しない）",
+      "capYes": "対応",
+      "capNo": "非対応",
+      "capabilitiesHint": "未確認の能力は不明のままで、既定値で対応を装いません。未対応パラメータは明示されます。",
+      "notes": "メモ",
+      "required": "モデルエイリアスと上流モデル ID は必須です",
+      "numberInvalid": "正の整数を入力するか、空欄で不明にしてください",
+      "remove": "このモデルを削除",
+      "save": "保存"
+    },
+    "preview": {
+      "title": "選択をプレビュー",
+      "description": "テイクオーバー有効化後に Cursor へ公開するモデルカタログと除外理由です。確認するまで何も書き込みません。",
+      "noModels": "選択済みで有効なモデルがありません。先に選択または追加してください。",
+      "willPublish": "公開予定",
+      "excludedTitle": "除外された項目",
+      "aliasConflictTitle": "プロバイダー横断の同名エイリアス（出所で区別し、推測しません）：",
+      "restartNote": "有効化・復元後は Cursor を再起動すると新しいプロキシ設定が読み込まれます。",
+      "http2Note": "HTTP/2 は既定で維持され、ネットワーク設定は変更しません。実際のプロトコルは診断記録を参照してください。",
+      "usageNote": "実リクエストは安定したモデル ID とプロバイダー由来で記録し、テストリクエストは診断のみに入ります。",
+      "revision": "カタログ改訂 {{revision}}",
+      "count": "選択済み {{count}} モデル",
+      "confirmEnable": "テイクオーバーを有効化"
+    },
+    "diagnostics": {
+      "title": "Cursor 診断",
+      "description": "実際の状態とプロトコル、秘匿済みの記録（キー・会話・画像は含みません）。",
+      "loading": "読み込み中…",
+      "statusTitle": "実際の状態",
+      "lifecycle": "ライフサイクル状態",
+      "settingsState": "管理設定",
+      "proxy": "Local proxy",
+      "settingsPath": "Cursor 設定ファイル",
+      "lastRestoredAt": "最後に直接接続へ復元",
+      "protocolHint": "ネットワーク設定はユーザー設定にすぎません。クライアント側プロトコルはプロキシ接続から観察し、上流プロトコルはプロバイダーテストの結果です。上流 HTTP/2 はクライアント HTTP/2 の証拠ではなく、観察できない場合は unknown と表示します。",
+      "caTitle": "ローカルルート CA",
+      "recordsTitle": "診断記録",
+      "copyReport": "秘匿レポートをコピー",
+      "clear": "クリア",
+      "empty": "診断記録はまだありません。",
+      "clientProtocol": "クライアント {{value}}",
+      "upstreamProtocol": "上流 {{value}}",
+      "reportCopied": "秘匿済み診断レポートをコピーしました",
+      "reportCopyFailed": "クリップボードへのコピーに失敗しました",
+      "cleared": "診断記録をクリアしました"
+    },
+    "ca": {
+      "install": "証明書をインストール",
+      "installed": "ローカルルート CA をインストールしました",
+      "installFailed": "証明書のインストールに失敗：{{error}}",
+      "remove": "信頼を削除",
+      "removed": "ローカルルート CA を信頼ストアから削除しました",
+      "removeFailed": "証明書の削除に失敗：{{error}}",
+      "export": "証明書をコピー（PEM）",
+      "copied": "証明書をクリップボードにコピーしました",
+      "copyFailed": "クリップボードへのコピーに失敗しました",
+      "exportFailed": "証明書のエクスポートに失敗：{{error}}"
+    },
+    "takeover": {
+      "title": "Takeover",
+      "description": "Start the local proxy and route Cursor through it; only *.cursor.sh is decrypted, everything else is tunnelled.",
+      "switchAria": "Toggle Cursor takeover",
+      "needsCa": "Install and trust the local root CA first — takeover needs it to decrypt Cursor's HTTPS traffic.",
+      "enabled": "Cursor テイクオーバーを有効にしました",
+      "disabled": "直接接続に復元し、テイクオーバーを無効にしました",
+      "enableFailed": "テイクオーバーの有効化に失敗：{{error}}",
+      "disableFailed": "直接接続への復元に失敗：{{error}}",
+      "forceDisabled": "強制的に直接接続へ復元しました",
+      "restartHint": "Cursor を再起動すると反映されます。",
+      "noProvider": "利用可能なモデルがありません。"
+    },
+    "toast": {
+      "saved": "保存しました",
+      "deleted": "削除しました",
+      "discovered": "候補モデルを {{count}} 個取得しました",
+      "discoverFailed": "候補の更新に失敗（前回結果を保持）：{{error}}",
+      "testOk": "モデルテスト成功（{{ms}}ms · 上流 {{protocol}}）",
+      "testFailed": "モデルテスト失敗：{{error}}",
+      "selfCheckOk": "ローカル自己診断に合格（モデルリクエストなし）",
+      "selfCheckIssues": "自己診断で問題を検出しました。診断記録を確認してください"
+    },
+    "migration": {
+      "open": "移行をプレビュー",
+      "title": "旧プロトタイプデータを移行",
+      "description": "読み取り専用スキャン → 差分プレビュー → 確認後にバージョン化構造へ書き込み・検証。先にロールバックポイントを作成し、移行でテイクオーバーが自動有効になることはありません。",
+      "scanning": "スキャン中…",
+      "notNeeded": "移行が必要な旧データはありません。",
+      "selected": "既定で選択",
+      "unselected": "保持（未選択）",
+      "orphans": "旧レジストリにあり DB にないプロバイダー（報告のみ・取り込みません）：{{list}}",
+      "takeoverNote": "移行後もテイクオーバーは自動有効にならず、Cursor のネットワーク設定も変更しません。",
+      "currentProvider": "旧現在のプロバイダー：{{id}}",
+      "rollback": "移行をロールバック",
+      "apply": "移行を確認",
+      "applied": "{{count}} 社のプロバイダーを移行しました",
+      "rolledBack": "{{count}} 社のプロバイダーをロールバックしました"
+    }
+  },
+  "cursor": {
+    "gateway": {
+      "form": {
+        "baseUrl": "Base URL",
+        "baseUrlHint": "リクエストは {baseUrl}/chat/completions に送られます。.../v1 などのバージョンパスを含めてください",
+        "baseUrlInvalid": "Base URL は http:// または https:// で始まる必要があります。",
+        "apiKeyRequired": "API キーを入力してください。",
+        "models": "モデル",
+        "modelsHint": "モデル ID は Cursor に表示される名前で、プロバイダーをまたいで一意である必要があります。アップストリームモデルはプロバイダーに送る実際のモデル名です。",
+        "addModel": "モデルを追加",
+        "removeModel": "モデルを削除",
+        "modelId": "Cursor に表示されるモデル ID",
+        "displayName": "表示名",
+        "displayNamePlaceholder": "マイモデル",
+        "upstreamModel": "アップストリームモデル",
+        "modelIdRequired": "モデル ID を入力してください。",
+        "upstreamModelRequired": "アップストリームモデルを入力してください。",
+        "modelsRequired": "モデルを少なくとも 1 つ追加してください。",
+        "modelIdDuplicate": "モデル ID は重複できません。"
+      }
     }
   }
 }

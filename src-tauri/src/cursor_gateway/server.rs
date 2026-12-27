@@ -1,0 +1,1268 @@
+//! 本地后端：接管后 `*.cursor.sh` 的请求先到这里，命中本地规则的请求由
+//! 它直接应答（模型目录、Statsig 开关、BidiAppend/RunSSE），其余原样转发
+//! 到真实 Cursor 上游，从而保留官方登录、额度与 marketplace 等功能。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{header, HeaderMap, HeaderValue, Request, Response, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::post;
+use axum::Router;
+use bytes::BytesMut;
+use chrono::Utc;
+use futures::StreamExt;
+use prost::Message;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use tokio::sync::mpsc;
+use tokio::time::sleep;
+
+use super::catalog;
+use super::config::{ConfigStore, GatewayConfig, ModelConfig, ProviderConfig};
+use super::diagnostics::{self, DiagnosticLog, DiagnosticRecord};
+use super::proto::{self, agent, aiserver};
+use super::run::{self, ChatMessage};
+use super::usage;
+use super::{is_intercept_host, CURSOR_UPSTREAM};
+use crate::app_config::AppType;
+use crate::database::Database;
+use crate::error::AppError;
+
+pub const UPSTREAM_HEADER: &str = "x-server-upstream-url";
+/// MITM 代理在转发前写入：客户端 ↔ 网关这条连接实际使用的协议（`h2` / `http/1.1`）。
+pub const CLIENT_PROTOCOL_HEADER: &str = "x-ccswitch-client-protocol";
+const MAX_BODY: usize = 64 * 1024 * 1024;
+const ROUTE_WAIT_ATTEMPTS: usize = 400;
+const ROUTE_WAIT_INTERVAL: Duration = Duration::from_millis(25);
+const STALE_SESSION: Duration = Duration::from_secs(600);
+
+// Statsig 门控名：对齐 Cursor 客户端的 agent host 开关。
+const AGENT_RETRIES_GATE: &str = "nal_agent_retries";
+const LOCAL_LOOP_GATE: &str = "agent_host_local_loop";
+const LONG_RUNNING_JOBS_GATE: &str = "long_running_jobs";
+const AGENT_STORE_SYNC_GATE: &str = "agent_store_sync_client";
+const CURSOR_AGENT_HOST_GATE: &str = "cursor_agent_host";
+const DAEMON_NETWORK_RELAY_GATE: &str = "agent_host_daemon_network_relay";
+const ENABLED_RULE: &str = "local_enabled";
+const DISABLED_RULE: &str = "local_disabled";
+
+pub struct AppState {
+    pub config: ConfigStore,
+    pub hub: RunHub,
+    pub http: reqwest::Client,
+    pub upstream: String,
+    pub db: Option<Database>,
+    pub diagnostics: DiagnosticLog,
+    pub data_dir: PathBuf,
+    /// 仅测试注入：给出时凭据只从这个表读取，不碰进程级内存凭据表，
+    /// 避免并行测试互相覆盖凭据造成偶发失败。生产路径保持 `None`。
+    pub injected_credentials: Option<HashMap<String, String>>,
+}
+
+impl AppState {
+    pub fn new(config: ConfigStore) -> Result<Self, AppError> {
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| {
+                AppError::Config(format!("build Cursor gateway http client: {error}"))
+            })?;
+        // catalog 路径为 <data_dir>/cursor-gateway/catalog.json。
+        let data_dir = config
+            .path()
+            .parent()
+            .and_then(|path| path.parent())
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let diagnostics = DiagnosticLog::from_data_dir(&data_dir);
+        Ok(Self {
+            config,
+            hub: RunHub::default(),
+            http,
+            upstream: CURSOR_UPSTREAM.to_string(),
+            db: None,
+            diagnostics,
+            data_dir,
+            injected_credentials: None,
+        })
+    }
+
+    pub fn with_db(mut self, db: Database) -> Self {
+        self.db = Some(db);
+        self
+    }
+
+    fn network_preference(&self) -> String {
+        super::settings::SettingsFiles::from_data_dir(&self.data_dir)
+            .ok()
+            .map(|files| diagnostics::network_preference(&files))
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    /// 运行时凭据：先查内存凭据表（由重建目录刷新），缺失时回落到数据库行。
+    fn resolve_api_key(&self, provider_id: &str) -> Option<String> {
+        if let Some(credentials) = &self.injected_credentials {
+            return credentials
+                .get(provider_id)
+                .filter(|key| !key.trim().is_empty())
+                .cloned();
+        }
+        if let Some(key) = catalog::credential_for(provider_id) {
+            if !key.trim().is_empty() {
+                return Some(key);
+            }
+        }
+        let db = self.db.as_ref()?;
+        let provider = db.get_provider_by_id(provider_id, &AppType::Cursor).ok()??;
+        let settings = catalog::parse_settings(&provider.settings_config).ok()?;
+        let key = settings.api_key.trim().to_string();
+        if key.is_empty() {
+            None
+        } else {
+            Some(key)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalRun {
+    pub provider: ProviderConfig,
+    pub model: ModelConfig,
+    pub messages: Vec<ChatMessage>,
+    pub api_key: String,
+    pub client_protocol: String,
+    pub conversation_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum RouteSnapshot {
+    Local(LocalRun),
+    Upstream,
+}
+
+struct RunEntry {
+    route: RouteSnapshot,
+    created: Instant,
+}
+
+/// 按 BidiAppend 的 request_id 记住这次 Run 走本地供应商还是透传上游。
+#[derive(Default)]
+pub struct RunHub {
+    inner: Mutex<HashMap<String, RunEntry>>,
+}
+
+impl RunHub {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, RunEntry>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn prune(map: &mut HashMap<String, RunEntry>) {
+        map.retain(|_, entry| entry.created.elapsed() < STALE_SESSION);
+    }
+
+    pub fn insert_local(&self, request_id: String, run: LocalRun) {
+        let mut map = self.lock();
+        Self::prune(&mut map);
+        map.insert(
+            request_id,
+            RunEntry {
+                route: RouteSnapshot::Local(run),
+                created: Instant::now(),
+            },
+        );
+    }
+
+    pub fn mark_upstream(&self, request_id: String) {
+        let mut map = self.lock();
+        Self::prune(&mut map);
+        map.insert(
+            request_id,
+            RunEntry {
+                route: RouteSnapshot::Upstream,
+                created: Instant::now(),
+            },
+        );
+    }
+
+    pub fn lookup(&self, request_id: &str) -> Option<RouteSnapshot> {
+        self.lock().get(request_id).map(|entry| entry.route.clone())
+    }
+
+    pub fn is_local(&self, request_id: &str) -> bool {
+        self.lock()
+            .get(request_id)
+            .is_some_and(|entry| matches!(entry.route, RouteSnapshot::Local(_)))
+    }
+
+    pub fn remove(&self, request_id: &str) {
+        self.lock().remove(request_id);
+    }
+}
+
+pub fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route(
+            "/aiserver.v1.NetworkService/IsConnected",
+            post(is_connected),
+        )
+        .route(
+            "/aiserver.v1.AiService/GetServerConfig",
+            post(get_server_config),
+        )
+        .route(
+            "/aiserver.v1.ServerConfigService/GetServerConfig",
+            post(get_server_config),
+        )
+        .route(
+            "/aiserver.v1.AiService/AvailableModels",
+            post(available_models),
+        )
+        .route(
+            "/agent.v1.AgentService/GetUsableModels",
+            post(usable_models),
+        )
+        .route(
+            "/aiserver.v1.AiService/GetUsableModels",
+            post(usable_models),
+        )
+        .route(
+            "/agent.v1.AgentService/GetDefaultModelForCli",
+            post(default_model_for_cli),
+        )
+        .route(
+            "/aiserver.v1.AiService/GetDefaultModelForCli",
+            post(default_model_for_cli),
+        )
+        .route(
+            "/aiserver.v1.AiService/GetDefaultModel",
+            post(default_model),
+        )
+        .route(
+            "/aiserver.v1.AiService/GetDefaultModelNudgeData",
+            post(default_model_nudge),
+        )
+        .route(
+            "/aiserver.v1.AnalyticsService/BootstrapStatsig",
+            post(bootstrap_statsig),
+        )
+        .route("/aiserver.v1.BidiService/BidiAppend", post(bidi_append))
+        .route("/agent.v1.AgentService/RunSSE", post(run_sse))
+        .fallback(forward)
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .with_state(state)
+}
+
+fn proto_response(body: impl Into<Bytes>) -> Response<Body> {
+    let body = body.into();
+    let length = body.len();
+    let mut response = Response::new(Body::from(body));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/proto"),
+    );
+    if let Ok(value) = HeaderValue::from_str(&length.to_string()) {
+        headers.insert(header::CONTENT_LENGTH, value);
+    }
+    response
+}
+
+// ---- 简单本地应答 ----
+
+async fn is_connected() -> Response<Body> {
+    proto_response(aiserver::IsConnectedResponse {}.encode_to_vec())
+}
+
+async fn get_server_config() -> Response<Body> {
+    // HTTP2_CONFIG_UNSPECIFIED = 0：不下发「强制禁用 HTTP/2」。
+    // 默认保留 ISO HTTP/2；用户自己在 settings.json 里选择的 HTTP/1.1 仍然有效。
+    let response = aiserver::ServerConfigResponse {
+        config_version: "ccswitch_cursor_gateway_v2".into(),
+        http2_config: 0,
+        cli_sandbox_default_enabled: Some(true),
+    };
+    proto_response(response.encode_to_vec())
+}
+
+// ---- 模型目录 ----
+
+fn usable_model(provider: &ProviderConfig, model: &ModelConfig) -> agent::ModelDetails {
+    let _ = provider;
+    agent::ModelDetails {
+        model_id: model.id.clone(),
+        thinking_details: Some(agent::ThinkingDetails {}),
+        display_model_id: model.id.clone(),
+        display_name: model.display().to_string(),
+        display_name_short: model.display().to_string(),
+        credentials: Some(agent::model_details::Credentials::ApiKeyCredentials(
+            agent::ApiKeyCredentials {
+                api_key: "ccswitch-local".into(),
+                base_url: None,
+            },
+        )),
+    }
+}
+
+fn available_addition(config: &GatewayConfig) -> Vec<u8> {
+    let mut model_names = Vec::new();
+    let mut models = Vec::new();
+    for (provider, model) in config.models() {
+        model_names.push(model.id.clone());
+        models.push(agent::AvailableModel {
+            name: model.id.clone(),
+            default_on: true,
+            supports_agent: Some(true),
+            degradation_status: Some(0),
+            tooltip_data: Some(agent::TooltipData {
+                markdown_content: Some(format!(
+                    "{} · {} via CC Switch",
+                    model.display(),
+                    provider.name
+                )),
+            }),
+            // 能力未解析时保持未知（None），不伪装成支持。
+            supports_thinking: model.capabilities.thinking,
+            supports_images: model.capabilities.images,
+            client_display_name: Some(format!("{} ({})", model.display(), provider.name)),
+            server_model_name: Some(model.id.clone()),
+            supports_plan_mode: Some(true),
+            inputbox_short_model_name: Some(model.display().to_string()),
+            supports_cmd_k: Some(false),
+        });
+    }
+    agent::AvailableModelsAddition {
+        model_names,
+        models,
+    }
+    .encode_to_vec()
+}
+
+fn usable_addition(config: &GatewayConfig) -> Vec<u8> {
+    agent::UsableModelsAddition {
+        models: config
+            .models()
+            .into_iter()
+            .map(|(provider, model)| usable_model(provider, model))
+            .collect(),
+    }
+    .encode_to_vec()
+}
+
+async fn available_models(
+    State(state): State<Arc<AppState>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    let config = match state.config.load() {
+        Ok(config) => config,
+        Err(error) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
+        }
+    };
+    let extra = available_addition(&config);
+    merge_with_upstream(&state, request, extra).await
+}
+
+async fn usable_models(
+    State(state): State<Arc<AppState>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    let config = match state.config.load() {
+        Ok(config) => config,
+        Err(error) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
+        }
+    };
+    let extra = usable_addition(&config);
+    merge_with_upstream(&state, request, extra).await
+}
+
+/// 取上游目录再追加本地模型；上游不可用时只返回本地目录。
+async fn merge_with_upstream(
+    state: &AppState,
+    request: Request<Body>,
+    extra: Vec<u8>,
+) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let body = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(body) => body,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    match forward_buffered(state, parts, body).await {
+        Ok(upstream) if upstream.status.is_success() => merge_unary(upstream, extra),
+        _ => proto_response(extra),
+    }
+}
+
+struct BufferedResponse {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+fn merge_unary(upstream: BufferedResponse, extra: Vec<u8>) -> Response<Body> {
+    let (framed, payload) = proto::unary_payload(&upstream.body);
+    let mut merged = BytesMut::with_capacity(5 + payload.len() + extra.len());
+    if framed {
+        merged.extend_from_slice(&[0]);
+        merged.extend_from_slice(&((payload.len() + extra.len()) as u32).to_be_bytes());
+    }
+    merged.extend_from_slice(payload);
+    merged.extend_from_slice(&extra);
+    let body = merged.freeze();
+    let mut headers = upstream.headers;
+    headers.remove(header::CONTENT_ENCODING);
+    if let Ok(value) = HeaderValue::from_str(&body.len().to_string()) {
+        headers.insert(header::CONTENT_LENGTH, value);
+    }
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/proto"),
+    );
+    let mut response = Response::new(Body::from(body));
+    *response.status_mut() = StatusCode::OK;
+    *response.headers_mut() = headers;
+    response
+}
+
+async fn default_model_for_cli(State(state): State<Arc<AppState>>) -> Response<Body> {
+    let model = state.config.load().ok().and_then(|config| {
+        config
+            .models()
+            .into_iter()
+            .next()
+            .map(|(provider, model)| usable_model(provider, model))
+    });
+    proto_response(agent::GetDefaultModelForCliResponse { model }.encode_to_vec())
+}
+
+async fn default_model(State(state): State<Arc<AppState>>) -> Response<Body> {
+    let model = state
+        .config
+        .load()
+        .ok()
+        .and_then(|config| {
+            config
+                .models()
+                .into_iter()
+                .next()
+                .map(|(_, model)| model.id.clone())
+        })
+        .unwrap_or_default();
+    proto_response(
+        agent::DefaultModelResponse {
+            thinking_model: model.clone(),
+            model,
+            max_mode: false,
+            next_default_set_date: String::new(),
+        }
+        .encode_to_vec(),
+    )
+}
+
+async fn default_model_nudge(State(state): State<Arc<AppState>>) -> Response<Body> {
+    let models = state
+        .config
+        .load()
+        .map(|config| {
+            config
+                .models()
+                .into_iter()
+                .map(|(_, model)| model.id.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    proto_response(
+        agent::DefaultModelNudgeDataResponse {
+            nudge_date: "0".into(),
+            should_default_switch_on_new_chat: false,
+            models_with_no_default_switch: models,
+            conversion_model_override: String::new(),
+        }
+        .encode_to_vec(),
+    )
+}
+
+// ---- Statsig：让客户端走本地 agent loop 而不是云端 agent ----
+
+async fn bootstrap_statsig(
+    State(state): State<Arc<AppState>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let body = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(body) => body,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    if let Ok(upstream) = forward_buffered(&state, parts, body).await {
+        if upstream.status.is_success() {
+            if let Ok(patched) = patch_statsig(upstream) {
+                return patched;
+            }
+        }
+    }
+    local_statsig()
+}
+
+fn patch_statsig(upstream: BufferedResponse) -> Result<Response<Body>, AppError> {
+    let (framed, payload) = proto::unary_payload(&upstream.body);
+    if framed && upstream.body.first() != Some(&0) {
+        return Err(AppError::Config("compressed Statsig frame".into()));
+    }
+    let mut message = aiserver::BootstrapStatsigResponse::decode(payload)
+        .map_err(|error| AppError::Config(format!("decode Statsig bootstrap: {error}")))?;
+    let mut config: Value = serde_json::from_str(&message.config)
+        .map_err(|error| AppError::Config(format!("parse Statsig config: {error}")))?;
+    apply_statsig_overrides(&mut config)?;
+    message.config = config.to_string();
+    let encoded = message.encode_to_vec();
+    let body = if framed {
+        let mut out = BytesMut::with_capacity(5 + encoded.len());
+        out.extend_from_slice(&[0]);
+        out.extend_from_slice(&(encoded.len() as u32).to_be_bytes());
+        out.extend_from_slice(&encoded);
+        out.freeze()
+    } else {
+        Bytes::from(encoded)
+    };
+    let mut headers = upstream.headers;
+    headers.remove(header::CONTENT_ENCODING);
+    if let Ok(value) = HeaderValue::from_str(&body.len().to_string()) {
+        headers.insert(header::CONTENT_LENGTH, value);
+    }
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/proto"),
+    );
+    let mut response = Response::new(Body::from(body));
+    *response.status_mut() = StatusCode::OK;
+    *response.headers_mut() = headers;
+    Ok(response)
+}
+
+fn local_statsig() -> Response<Body> {
+    let generated_at_ms = Utc::now().timestamp_millis().max(0) as u64;
+    let mut config = json!({
+        "feature_gates": {},
+        "dynamic_configs": {},
+        "layer_configs": {},
+        "user": { "userID": "ccswitch_local", "customIDs": { "localUserID": "ccswitch_local" } },
+        "has_updates": true,
+        "hash_used": "djb2",
+        "sdkParams": { "stableID": "ccswitch_local", "disableDiagnosticsLogging": true },
+        "time": generated_at_ms,
+    });
+    if apply_statsig_overrides(&mut config).is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let message = aiserver::BootstrapStatsigResponse {
+        config: config.to_string(),
+        generated_at_ms,
+    };
+    proto_response(message.encode_to_vec())
+}
+
+fn apply_statsig_overrides(config: &mut Value) -> Result<(), AppError> {
+    for (name, value) in [
+        (AGENT_RETRIES_GATE, true),
+        (LONG_RUNNING_JOBS_GATE, true),
+        (AGENT_STORE_SYNC_GATE, true),
+        (CURSOR_AGENT_HOST_GATE, true),
+        (DAEMON_NETWORK_RELAY_GATE, true),
+        (LOCAL_LOOP_GATE, false),
+    ] {
+        set_gate(config, name, value)?;
+    }
+    Ok(())
+}
+
+fn set_gate(config: &mut Value, name: &str, value: bool) -> Result<(), AppError> {
+    let gate_key = statsig_key(config, name);
+    let root = config
+        .as_object_mut()
+        .ok_or_else(|| AppError::Config("Statsig bootstrap config must be an object".into()))?;
+    let gates = root
+        .entry("feature_gates")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| AppError::Config("Statsig feature_gates must be an object".into()))?;
+    // 不同版本客户端分别按原名与哈希键查找，两个都写。
+    gates.insert(gate_key.clone(), gate_value(&gate_key, value));
+    if gate_key != name {
+        gates.insert(name.to_string(), gate_value(name, value));
+    }
+    Ok(())
+}
+
+fn statsig_key(config: &Value, name: &str) -> String {
+    match config.get("hash_used").and_then(Value::as_str) {
+        Some("none") => name.to_string(),
+        Some("sha256") => {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.encode(Sha256::digest(name.as_bytes()))
+        }
+        Some("djb2") | None => djb2(name),
+        _ => name.to_string(),
+    }
+}
+
+/// Statsig 前端的 djb2：seed 0，`h = h * 31 + code_unit`，输出无符号 32 位十进制。
+fn djb2(value: &str) -> String {
+    value
+        .encode_utf16()
+        .fold(0u32, |hash, unit| {
+            hash.wrapping_mul(31).wrapping_add(u32::from(unit))
+        })
+        .to_string()
+}
+
+fn gate_value(name: &str, value: bool) -> Value {
+    let rule = if value { ENABLED_RULE } else { DISABLED_RULE };
+    json!({
+        "name": name,
+        "value": value,
+        "rule_id": rule,
+        "ruleID": rule,
+        "group_name": rule,
+        "groupName": rule,
+        "secondary_exposures": [],
+        "secondaryExposures": [],
+        "undelegated_secondary_exposures": [],
+        "undelegatedSecondaryExposures": [],
+        "is_device_based": false,
+        "isDeviceBased": false,
+        "id_type": "userID",
+        "idType": "userID",
+    })
+}
+
+// ---- BidiAppend / RunSSE ----
+
+enum BidiDecision {
+    Local,
+    Forward,
+}
+
+async fn bidi_append(State(state): State<Arc<AppState>>, request: Request<Body>) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let client_protocol = parts
+        .headers
+        .get(CLIENT_PROTOCOL_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("unknown")
+        .to_string();
+    let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(bytes) => bytes,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    match route_bidi(&state, &bytes, &client_protocol) {
+        Ok(BidiDecision::Local) => proto_response(aiserver::BidiAppendResponse {}.encode_to_vec()),
+        Ok(BidiDecision::Forward) => {
+            let rebuilt = Request::from_parts(parts, Body::from(bytes));
+            forward_response(&state, rebuilt).await
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    }
+}
+
+fn route_bidi(
+    state: &AppState,
+    body: &[u8],
+    client_protocol: &str,
+) -> Result<BidiDecision, AppError> {
+    let request: aiserver::BidiAppendRequest = proto::decode_unary(body)?;
+    let request_id = request
+        .request_id
+        .as_ref()
+        .map(|id| id.request_id.as_str())
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| AppError::Config("BidiAppend request_id is required".into()))?
+        .to_string();
+    let payload = if !request.data_binary.is_empty() {
+        request.data_binary.clone()
+    } else if !request.data.is_empty() {
+        proto::hex_decode(&request.data)?
+    } else {
+        return Err(AppError::Config(
+            "BidiAppend contains no AgentClientMessage".into(),
+        ));
+    };
+    let message = agent::AgentClientMessage::decode(payload.as_slice())
+        .map_err(|error| AppError::Config(format!("decode AgentClientMessage: {error}")))?;
+    let Some(agent::agent_client_message::Message::RunRequest(run)) = message.message else {
+        // 后续帧（心跳、工具结果等）：本地会话内部消化，上游会话继续透传。
+        return Ok(if state.hub.is_local(&request_id) {
+            BidiDecision::Local
+        } else {
+            BidiDecision::Forward
+        });
+    };
+    let model_id = run
+        .requested_model
+        .as_ref()
+        .map(|model| model.model_id.as_str())
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            run.model_details
+                .as_ref()
+                .map(|model| model.model_id.as_str())
+                .filter(|id| !id.is_empty())
+        });
+    let config = state.config.load()?;
+    if let Some((provider, model)) = model_id.and_then(|id| config.find_model(id)) {
+        let Some(api_key) = state.resolve_api_key(&provider.id) else {
+            let mut record = DiagnosticRecord::new("client_request", "error");
+            record.request_source = "local_gateway".into();
+            record.provider_id = Some(provider.id.clone());
+            record.provider_name = Some(provider.name.clone());
+            record.protocol = Some(provider.protocol.as_str().to_string());
+            record.model_id = Some(model.id.clone());
+            record.upstream_model = Some(model.upstream_model.clone());
+            record.client_protocol = client_protocol.to_string();
+            record.error_kind = Some("missing_credentials".into());
+            record.detail = Some("provider credential is missing; request forwarded to Cursor upstream".into());
+            state.diagnostics.append(&record);
+            state.hub.mark_upstream(request_id);
+            return Ok(BidiDecision::Forward);
+        };
+        state.hub.insert_local(
+            request_id,
+            LocalRun {
+                provider: provider.clone(),
+                model: model.clone(),
+                messages: run::build_messages(&run),
+                api_key,
+                client_protocol: client_protocol.to_string(),
+                conversation_id: run.conversation_id.clone(),
+            },
+        );
+        return Ok(BidiDecision::Local);
+    }
+    state.hub.mark_upstream(request_id);
+    Ok(BidiDecision::Forward)
+}
+
+async fn run_sse(State(state): State<Arc<AppState>>, request: Request<Body>) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let client_protocol = parts
+        .headers
+        .get(CLIENT_PROTOCOL_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("unknown")
+        .to_string();
+    let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(bytes) => bytes,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    let id: aiserver::BidiRequestId = match proto::decode_unary(&bytes) {
+        Ok(id) => id,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    let mut route = None;
+    for _ in 0..ROUTE_WAIT_ATTEMPTS {
+        if let Some(found) = state.hub.lookup(&id.request_id) {
+            route = Some(found);
+            break;
+        }
+        sleep(ROUTE_WAIT_INTERVAL).await;
+    }
+    match route {
+        Some(RouteSnapshot::Local(run)) => {
+            state.hub.remove(&id.request_id);
+            local_run_response(&state, run, id.request_id.clone())
+        }
+        // 上游会话，或等不到对应的 BidiAppend：交回真实上游处理。
+        _ => {
+            let mut record = DiagnosticRecord::new("client_request", "ok");
+            record.request_source = "upstream_passthrough".into();
+            record.client_protocol = client_protocol;
+            record.network_preference = state.network_preference();
+            record.detail = Some("forwarded to Cursor upstream (official model or unmanaged session)".into());
+            state.diagnostics.append(&record);
+            let rebuilt = Request::from_parts(parts, Body::from(bytes));
+            forward_response(&state, rebuilt).await
+        }
+    }
+}
+
+fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Response<Body> {
+    let (tx, mut rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(64);
+    let http = state.http.clone();
+    let db = state.db.clone();
+    let diagnostics_log = state.diagnostics.clone();
+    let network_preference = state.network_preference();
+    tokio::spawn(async move {
+        let report =
+            run::drive_local_run(&http, &run.provider, &run.model, &run.api_key, &run.messages, tx)
+                .await;
+        let outcome = report.outcome.as_ref();
+        let result = if report.cancelled {
+            "cancelled"
+        } else if report.error.is_some() {
+            "error"
+        } else {
+            "ok"
+        };
+        let mut record = DiagnosticRecord::new("client_request", result);
+        record.provider_id = Some(run.provider.id.clone());
+        record.provider_name = Some(run.provider.name.clone());
+        record.protocol = Some(run.provider.protocol.as_str().to_string());
+        record.model_id = Some(run.model.id.clone());
+        record.upstream_model = Some(run.model.upstream_model.clone());
+        record.network_preference = network_preference;
+        record.upstream_protocol = outcome
+            .and_then(|value| value.upstream_protocol.clone())
+            .unwrap_or_else(|| "unknown".to_string());
+        record.client_protocol = run.client_protocol.clone();
+        record.request_source = "local_gateway".into();
+        record.error_kind = report.error.as_ref().map(|error| error.kind.to_string());
+        record.http_status = Some(report.status_code());
+        record.input_tokens = outcome.and_then(|value| value.input_tokens);
+        record.output_tokens = outcome.and_then(|value| value.output_tokens);
+        record.cache_read_tokens = outcome.and_then(|value| value.cache_read_tokens);
+        record.cache_creation_tokens = outcome.and_then(|value| value.cache_creation_tokens);
+        record.duration_ms = Some(report.duration_ms);
+        record.detail = report
+            .error
+            .as_ref()
+            .map(|error| diagnostics::redact_detail(&error.message));
+        diagnostics_log.append(&record);
+        if let Some(db) = &db {
+            usage::record_client_request(db, &run, &report, &request_id);
+        }
+    });
+    let stream = async_stream::stream! {
+        while let Some(item) = rx.recv().await {
+            yield item;
+        }
+    };
+    let mut response = Response::new(Body::from_stream(stream));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert("connect-protocol-version", HeaderValue::from_static("1"));
+    response
+}
+
+// ---- 透传上游 ----
+
+async fn forward(State(state): State<Arc<AppState>>, request: Request<Body>) -> Response<Body> {
+    forward_response(&state, request).await
+}
+
+async fn forward_response(state: &AppState, request: Request<Body>) -> Response<Body> {
+    match forward_impl(state, request).await {
+        Ok(response) => response,
+        Err(error) => (StatusCode::BAD_GATEWAY, error.to_string()).into_response(),
+    }
+}
+
+fn upstream_url(headers: &HeaderMap, path: &str) -> Result<String, AppError> {
+    if let Some(value) = headers.get(UPSTREAM_HEADER) {
+        let value = value
+            .to_str()
+            .map_err(|_| AppError::Config("invalid upstream URL header".into()))?;
+        let url = url::Url::parse(value)
+            .map_err(|error| AppError::Config(format!("invalid upstream URL: {error}")))?;
+        if url.scheme() != "https" || !url.host_str().is_some_and(is_intercept_host) {
+            return Err(AppError::Config(
+                "upstream URL must target a Cursor HTTPS host".into(),
+            ));
+        }
+        let mut url = url;
+        url.set_path(path_without_query(path));
+        Ok(url.into())
+    } else if let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|host| host.split(':').next())
+        .filter(|host| is_intercept_host(host))
+    {
+        Ok(format!("https://{host}{path}"))
+    } else {
+        Err(AppError::Config(
+            "missing upstream host for Cursor request".into(),
+        ))
+    }
+}
+
+fn path_without_query(path: &str) -> &str {
+    path.split('?').next().unwrap_or("/")
+}
+
+fn clean_request_headers(headers: &HeaderMap, identity: bool) -> HeaderMap {
+    let mut headers = headers.clone();
+    for name in [
+        UPSTREAM_HEADER,
+        CLIENT_PROTOCOL_HEADER,
+        "host",
+        "connection",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "keep-alive",
+        "content-length",
+    ] {
+        headers.remove(name);
+    }
+    if identity {
+        headers.remove(header::ACCEPT_ENCODING);
+        headers.remove("connect-accept-encoding");
+        headers.insert(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
+        headers.insert(
+            "connect-accept-encoding",
+            HeaderValue::from_static("identity"),
+        );
+    }
+    headers
+}
+
+fn remove_hop_by_hop(headers: &mut HeaderMap) {
+    for name in [
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    ] {
+        headers.remove(name);
+    }
+}
+
+async fn forward_impl(
+    state: &AppState,
+    request: Request<Body>,
+) -> Result<Response<Body>, AppError> {
+    let (parts, body) = request.into_parts();
+    let path = parts
+        .uri
+        .path_and_query()
+        .map(|value| value.as_str().to_string())
+        .unwrap_or_else(|| "/".to_string());
+    let url = upstream_url(&parts.headers, &path)?;
+    let headers = clean_request_headers(&parts.headers, false);
+    let upstream = state
+        .http
+        .request(parts.method, url)
+        .headers(headers)
+        .body(reqwest::Body::wrap_stream(body.into_data_stream()))
+        .send()
+        .await
+        .map_err(|error| AppError::Config(format!("Cursor upstream request failed: {error}")))?;
+    let status = upstream.status();
+    let mut response_headers = upstream.headers().clone();
+    remove_hop_by_hop(&mut response_headers);
+    let stream = upstream
+        .bytes_stream()
+        .map(|chunk| chunk.map_err(std::io::Error::other));
+    let mut response = Response::new(Body::from_stream(stream));
+    *response.status_mut() = status;
+    *response.headers_mut() = response_headers;
+    Ok(response)
+}
+
+async fn forward_buffered(
+    state: &AppState,
+    parts: axum::http::request::Parts,
+    body: Bytes,
+) -> Result<BufferedResponse, AppError> {
+    let path = parts
+        .uri
+        .path_and_query()
+        .map(|value| value.as_str().to_string())
+        .unwrap_or_else(|| "/".to_string());
+    let url = upstream_url(&parts.headers, &path)?;
+    let headers = clean_request_headers(&parts.headers, true);
+    let upstream = state
+        .http
+        .request(parts.method, url)
+        .headers(headers)
+        .body(body)
+        .send()
+        .await
+        .map_err(|error| AppError::Config(format!("Cursor upstream request failed: {error}")))?;
+    let status = upstream.status();
+    let mut headers = upstream.headers().clone();
+    remove_hop_by_hop(&mut headers);
+    let body = upstream
+        .bytes()
+        .await
+        .map_err(|error| AppError::Config(format!("read Cursor upstream response: {error}")))?;
+    Ok(BufferedResponse {
+        status,
+        headers,
+        body,
+    })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::routing::post as axum_post;
+    use tokio::net::TcpListener;
+
+    fn test_model(alias: &str, upstream: &str) -> ModelConfig {
+        ModelConfig {
+            entry_id: "entry-1".into(),
+            id: alias.into(),
+            display_name: "Mock Model".into(),
+            upstream_model: upstream.into(),
+            enabled: true,
+            order: 0,
+            notes: String::new(),
+            context_window: None,
+            max_output_tokens: None,
+            reasoning_effort: None,
+            capabilities: super::super::config::ModelCapabilities::default(),
+            discovered: false,
+            availability: "available".into(),
+            extra: Map::new(),
+        }
+    }
+
+    fn provider_state(dir: &std::path::Path, base_url: String) -> Arc<AppState> {
+        let store = ConfigStore::new(dir.join("cursor-gateway/catalog.json"));
+        let config = GatewayConfig {
+            revision: "rev-test".into(),
+            providers: vec![ProviderConfig {
+                id: "p1".into(),
+                name: "Mock".into(),
+                protocol: super::super::config::Protocol::OpenAiChat,
+                base_url,
+                full_url: false,
+                enabled: true,
+                preset: "custom".into(),
+                models: vec![test_model("ccswitch-mock", "mock-upstream")],
+            }],
+            ..GatewayConfig::default()
+        };
+        store.save(&config).unwrap();
+        let mut state = AppState::new(store).unwrap();
+        state.injected_credentials = Some(HashMap::from([(
+            "p1".to_string(),
+            "sk-test".to_string(),
+        )]));
+        Arc::new(state)
+    }
+
+    #[test]
+    fn statsig_overrides_disable_local_loop_and_keep_both_key_forms() {
+        let mut config = json!({ "feature_gates": {}, "hash_used": "djb2" });
+        apply_statsig_overrides(&mut config).unwrap();
+        let gates = config["feature_gates"].as_object().unwrap();
+        let local_key = djb2(LOCAL_LOOP_GATE);
+        assert_eq!(gates[&local_key]["value"], json!(false));
+        assert_eq!(gates[LOCAL_LOOP_GATE]["value"], json!(false));
+        let host_key = djb2(CURSOR_AGENT_HOST_GATE);
+        assert_eq!(gates[&host_key]["value"], json!(true));
+        assert_ne!(djb2("a"), djb2("b"));
+    }
+
+    #[test]
+    fn server_config_keeps_http2_enabled_by_default() {
+        // HTTP2_CONFIG_UNSPECIFIED = 0：不再下发「强制禁用 HTTP/2」。
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let response = runtime.block_on(get_server_config());
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn model_additions_encode_as_expected() {
+        let mut config = GatewayConfig::default();
+        config.providers.push(ProviderConfig {
+            id: "p1".into(),
+            name: "Mock".into(),
+            protocol: super::super::config::Protocol::OpenAiChat,
+            base_url: "https://example.com/v1".into(),
+            full_url: false,
+            enabled: true,
+            preset: String::new(),
+            models: vec![test_model("ccswitch-mock", "mock-upstream")],
+        });
+        let addition =
+            agent::AvailableModelsAddition::decode(available_addition(&config).as_slice()).unwrap();
+        assert_eq!(addition.model_names, ["ccswitch-mock"]);
+        assert_eq!(
+            addition.models[0].client_display_name.as_deref(),
+            Some("Mock Model (Mock)")
+        );
+        // 能力未知时不下结论（None），不伪装成支持。
+        assert_eq!(addition.models[0].supports_images, None);
+        assert_eq!(addition.models[0].supports_thinking, None);
+        let usable =
+            agent::UsableModelsAddition::decode(usable_addition(&config).as_slice()).unwrap();
+        assert_eq!(usable.models[0].model_id, "ccswitch-mock");
+    }
+
+    /// 起一个 mock 供应商（OpenAI 兼容 SSE）和本地后端，走完
+    /// BidiAppend → RunSSE 的本地 Run 全链路，断言 Cursor 收到文本与结束帧。
+    #[tokio::test]
+    async fn local_run_streams_provider_text_back_to_cursor() {
+        let provider_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let provider_addr = provider_listener.local_addr().unwrap();
+        let provider_app = Router::new().route(
+            "/v1/chat/completions",
+            axum_post(|| async {
+                let body = concat!(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"world\"},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\n",
+                    "data: [DONE]\n\n"
+                );
+                ([("content-type", "text/event-stream")], body)
+            }),
+        );
+        tokio::spawn(async move {
+            let _ = axum::serve(provider_listener, provider_app).await;
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = provider_state(dir.path(), format!("http://{provider_addr}/v1"));
+        let backend_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backend_addr = backend_listener.local_addr().unwrap();
+        let app = router(state.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(backend_listener, app).await;
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{backend_addr}");
+
+        let run_request = agent::AgentRunRequest {
+            action: Some(agent::ConversationAction {
+                action: Some(agent::conversation_action::Action::UserMessageAction(
+                    agent::UserMessageAction {
+                        user_message: Some(agent::UserMessage {
+                            text: "hi".into(),
+                            message_id: String::new(),
+                        }),
+                        conversation_history: None,
+                    },
+                )),
+            }),
+            model_details: None,
+            requested_model: Some(agent::RequestedModel {
+                model_id: "ccswitch-mock".into(),
+                max_mode: false,
+            }),
+            conversation_id: Some("conv-1".into()),
+        };
+        let append = aiserver::BidiAppendRequest {
+            data: String::new(),
+            request_id: Some(aiserver::BidiRequestId {
+                request_id: "req-1".into(),
+            }),
+            append_seqno: 1,
+            data_binary: agent::AgentClientMessage {
+                message: Some(agent::agent_client_message::Message::RunRequest(
+                    run_request,
+                )),
+            }
+            .encode_to_vec(),
+        };
+        let append_response = http
+            .post(format!("{base}/aiserver.v1.BidiService/BidiAppend"))
+            .header(
+                "x-server-upstream-url",
+                "https://api2.cursor.sh/aiserver.v1.BidiService/BidiAppend",
+            )
+            .header(CLIENT_PROTOCOL_HEADER, "h2")
+            .body(append.encode_to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(append_response.status(), 200);
+
+        let sse = http
+            .post(format!("{base}/agent.v1.AgentService/RunSSE"))
+            .header(
+                "x-server-upstream-url",
+                "https://api2.cursor.sh/agent.v1.AgentService/RunSSE",
+            )
+            .header(CLIENT_PROTOCOL_HEADER, "h2")
+            .body(
+                aiserver::BidiRequestId {
+                    request_id: "req-1".into(),
+                }
+                .encode_to_vec(),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sse.status(), 200);
+        assert_eq!(
+            sse.headers().get("content-type").unwrap(),
+            "text/event-stream"
+        );
+        let bytes = sse.bytes().await.unwrap();
+
+        let mut text = String::new();
+        let mut turn_ended = false;
+        let mut ended = false;
+        let mut rest: &[u8] = &bytes;
+        while !rest.is_empty() {
+            let flags = rest[0];
+            let length = u32::from_be_bytes([rest[1], rest[2], rest[3], rest[4]]) as usize;
+            let payload = &rest[5..5 + length];
+            rest = &rest[5 + length..];
+            if flags & proto::END_STREAM_FLAG != 0 {
+                ended = true;
+                continue;
+            }
+            let message = agent::AgentServerMessage::decode(payload).unwrap();
+            if let Some(agent::agent_server_message::Message::InteractionUpdate(update)) =
+                message.message
+            {
+                match update.message {
+                    Some(agent::interaction_update::Message::TextDelta(delta)) => {
+                        text.push_str(&delta.text)
+                    }
+                    Some(agent::interaction_update::Message::TurnEnded(update)) => {
+                        turn_ended = true;
+                        assert_eq!(update.input_tokens, Some(5));
+                        assert_eq!(update.output_tokens, Some(2));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(text, "Hello world");
+        assert!(turn_ended);
+        assert!(ended);
+
+        // 诊断记录：记录了真实请求来源、客户端协议（h2）与模型来源。
+        let records = state.diagnostics.list(10);
+        let record = records
+            .iter()
+            .rev()
+            .find(|record| record.kind == "client_request")
+            .expect("client_request diagnostic record");
+        assert_eq!(record.request_source, "local_gateway");
+        assert_eq!(record.client_protocol, "h2");
+        assert_eq!(record.model_id.as_deref(), Some("ccswitch-mock"));
+        assert_eq!(record.upstream_model.as_deref(), Some("mock-upstream"));
+        assert_eq!(record.result, "ok");
+        assert_eq!(record.input_tokens, Some(5));
+    }
+}

@@ -294,6 +294,11 @@ impl Provider {
                 str_at(settings.get("base_url")),
                 str_at(settings.get("api_key")),
             ),
+            // Cursor 供应商行：{ baseUrl, apiKey, models: [...] }（模型定义与 cursor_gateway 同形）。
+            AppType::Cursor => (
+                str_at(settings.get("baseUrl")),
+                str_at(settings.get("apiKey")),
+            ),
             // OpenClaw (openclaw.json) flattens credentials at the top level, camelCase.
             AppType::OpenClaw => (
                 str_at(settings.get("baseUrl")),

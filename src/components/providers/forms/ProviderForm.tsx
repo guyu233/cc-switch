@@ -145,6 +145,7 @@ import { setClaudeOneMMarker } from "./hooks/useModelState";
 import { useAppMode } from "@/lib/query/proxy";
 import { ClaudeDesktopProviderForm } from "./ClaudeDesktopProviderForm";
 import { GrokBuildProviderForm } from "./GrokBuildProviderForm";
+import { CursorProviderForm } from "./CursorProviderForm";
 import {
   CodexFormFields,
   type CodexFormFieldsActions,
@@ -455,6 +456,9 @@ export function ProviderForm(props: ProviderFormProps) {
   }
   if (props.appId === "grokbuild") {
     return <GrokBuildProviderForm {...props} />;
+  }
+  if (props.appId === "cursor") {
+    return <CursorProviderForm {...props} />;
   }
 
   return <ProviderFormFull {...props} />;

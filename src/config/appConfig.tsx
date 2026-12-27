@@ -100,6 +100,21 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
     badgeClass:
       "bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 border-0 gap-1.5",
   },
+  cursor: {
+    label: "Cursor",
+    icon: (
+      <ProviderIcon
+        icon="cursor"
+        name="Cursor"
+        size={14}
+        showFallback={false}
+      />
+    ),
+    activeClass:
+      "bg-zinc-500/10 ring-1 ring-zinc-500/20 hover:bg-zinc-500/20 text-zinc-700 dark:text-zinc-300",
+    badgeClass:
+      "bg-zinc-500/10 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-500/20 border-0 gap-1.5",
+  },
   opencode: {
     label: "OpenCode",
     icon: (

@@ -90,7 +90,8 @@ macro_rules! app_flags {
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
-                    AppType::OpenClaw | AppType::ClaudeDesktop => None,
+                    // Cursor 不吃 CC Switch 的 MCP / Skill 管理，和 Claude Desktop 一样不参与。
+                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Cursor => None,
                 }
             }
 
@@ -327,6 +328,7 @@ pub enum AppType {
     Codex,
     Gemini,
     GrokBuild,
+    Cursor,
     OpenCode,
     OpenClaw,
     Hermes,
@@ -415,6 +417,18 @@ impl AppType {
                 additive: false,
                 local_proxy: true,
                 route_mode: true,
+                stack: false,
+                desktop_app: false,
+                restart_to_apply: true,
+            },
+            // Cursor 是桌面 IDE：配置是 `settings.json` 里的 http.proxy 等键，协议是
+            // `*.cursor.sh` 的 Connect/protobuf，不吃 CC Switch 的 baseURL 改写和路由，
+            // 由 cursor_gateway 的 MITM 代理 + 本地后端接管。没有直连/路由双模式概念。
+            AppType::Cursor => AppSpec {
+                id: "cursor",
+                additive: false,
+                local_proxy: false,
+                route_mode: false,
                 stack: false,
                 desktop_app: false,
                 restart_to_apply: true,
@@ -563,6 +577,7 @@ impl AppType {
             AppType::Codex => "Codex",
             AppType::Gemini => "Gemini CLI",
             AppType::GrokBuild => "Grok Build",
+            AppType::Cursor => "Cursor",
             AppType::OpenCode => "OpenCode",
             AppType::OpenClaw => "OpenClaw",
             AppType::Hermes => "Hermes",
@@ -581,12 +596,13 @@ impl AppType {
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 19] = [
+    pub const ALL: [AppType; 20] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
         AppType::Gemini,
         AppType::GrokBuild,
+        AppType::Cursor,
         AppType::OpenCode,
         AppType::OpenClaw,
         AppType::Hermes,
@@ -651,6 +667,7 @@ impl FromStr for AppType {
             "codex" => Ok(AppType::Codex),
             "gemini" => Ok(AppType::Gemini),
             "grokbuild" | "grok-build" | "grok_build" | "grok" => Ok(AppType::GrokBuild),
+            "cursor" => Ok(AppType::Cursor),
             "opencode" => Ok(AppType::OpenCode),
             "openclaw" => Ok(AppType::OpenClaw),
             "hermes" => Ok(AppType::Hermes),
@@ -669,8 +686,8 @@ impl FromStr for AppType {
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, cursor, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, cursor, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
             )),
         }
     }
@@ -1031,7 +1048,8 @@ impl MultiAppConfig {
             | AppType::Omp
             | AppType::Copilot
             | AppType::WorkBuddy
-            | AppType::Codebuddy => return Ok(false),
+            | AppType::Codebuddy
+            | AppType::Cursor => return Ok(false),
         };
 
         prompts.insert(id, prompt);
@@ -1085,7 +1103,8 @@ impl MultiAppConfig {
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::WorkBuddy
-                | AppType::Codebuddy => continue, // Apps added after v3.6.x, skip
+                | AppType::Codebuddy
+                | AppType::Cursor => continue, // Apps added after v3.6.x, skip
             };
 
             for (id, entry) in old_servers {

@@ -172,6 +172,12 @@ export const useAddProviderMutation = (appId: AppId) => {
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
       }
+      if (appId === "cursor") {
+        // 接管页签的「已发布模型」读的是当前供应商投影出的网关配置
+        await queryClient.invalidateQueries({
+          queryKey: ["cursorGatewayStatus"],
+        });
+      }
       try {
         await providersApi.updateTrayMenu();
       } catch (trayError) {
@@ -307,6 +313,11 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
       }
+      if (appId === "cursor") {
+        await queryClient.invalidateQueries({
+          queryKey: ["cursorGatewayStatus"],
+        });
+      }
       const updateMessage = t("notifications.updateSuccess", {
         defaultValue: "供应商更新成功",
       });
@@ -413,6 +424,11 @@ export const useDeleteProviderMutation = (appId: AppId) => {
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
       }
+      if (appId === "cursor") {
+        await queryClient.invalidateQueries({
+          queryKey: ["cursorGatewayStatus"],
+        });
+      }
       try {
         await providersApi.updateTrayMenu();
       } catch (trayError) {
@@ -493,6 +509,11 @@ export const useSwitchProviderMutation = (appId: AppId) => {
         await queryClient.invalidateQueries({ queryKey: proxyKeys.status });
         await queryClient.invalidateQueries({
           queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+        });
+      }
+      if (appId === "cursor") {
+        await queryClient.invalidateQueries({
+          queryKey: ["cursorGatewayStatus"],
         });
       }
 

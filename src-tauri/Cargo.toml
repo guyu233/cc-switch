@@ -99,6 +99,11 @@ ring = "0.17"
 json5 = "0.4"
 json-five = "0.3.1"
 sys-locale = "0.3"
+# 本地 CA：自签根证书与按主机签发的叶子证书（仅 Cursor 接管层使用）。
+# 锁在 0.14.7：0.14.8 起把 MSRV 提到 1.88，高于 Cargo.toml 声明的 1.85。
+rcgen = { version = "=0.14.7", default-features = false, features = ["pem", "ring"] }
+# 本地 MITM 代理（CONNECT 拦截 + 按 SNI 签发叶子证书），仅 Cursor 接管层使用
+hudsucker = { version = "0.25", features = ["http2"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"

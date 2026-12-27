@@ -388,6 +388,7 @@ describe("UsageDashboard", () => {
         codex: true,
         gemini: false,
         grokbuild: false,
+        cursor: false,
         opencode: false,
         openclaw: true,
         hermes: true,

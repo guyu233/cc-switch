@@ -45,6 +45,15 @@
     "restartToApply": true
   },
   {
+    "id": "cursor",
+    "additive": false,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": true
+  },
+  {
     "id": "opencode",
     "additive": true,
     "localProxy": false,

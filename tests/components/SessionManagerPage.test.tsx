@@ -681,6 +681,7 @@ describe("SessionManagerPage", () => {
         codex: true,
         gemini: false,
         grokbuild: false,
+        cursor: false,
         opencode: false,
         openclaw: false,
         hermes: false,

@@ -122,6 +122,7 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   codex: "Codex",
   gemini: "Gemini",
   grokbuild: "Grok",
+  cursor: "Cursor",
   opencode: "OpenCode",
   openclaw: "OpenClaw",
   hermes: "Hermes",

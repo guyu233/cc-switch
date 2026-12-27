@@ -132,6 +132,24 @@ export const APP_SPECS = {
     desktopApp: false,
     restartToApply: true,
   },
+  // Cursor：桌面 IDE，由「Cursor 接管」页启用本地网关接管（cursor_gateway）；
+  // 供应商的模型目录经 cursor_direct 投影进网关注册表，不走 CC Switch 的 baseURL 路由。
+  cursor: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: false,
+    skills: false,
+    mcp: false,
+    prompts: false,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+    desktopApp: false,
+    restartToApply: true,
+  },
   opencode: {
     localProxy: false,
     routeMode: false,

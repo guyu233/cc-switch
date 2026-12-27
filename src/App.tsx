@@ -178,6 +178,11 @@ const UsagePage = lazy(() =>
     default: m.UsagePage,
   })),
 );
+const CursorGatewayPage = lazy(() =>
+  import("@/components/cursor-gateway/CursorGatewayPage").then((m) => ({
+    default: m.CursorGatewayPage,
+  })),
+);
 const SessionManagerPage = lazy(() =>
   import("@/components/sessions/SessionManagerPage").then((m) => ({
     default: m.SessionManagerPage,
@@ -1549,7 +1554,9 @@ function App() {
         ? t("appPage.openclawConfig")
         : currentView === "hermesMemory"
           ? t("appPage.memory")
-          : undefined;
+          : currentView === "cursorTakeover"
+            ? t("appPage.takeover")
+            : undefined;
 
   const renderAppPageHeader = () => (
     <AppPageHeader
@@ -1568,6 +1575,7 @@ function App() {
       subtitle={
         activeApp === "openclaw" ||
         activeApp === "hermes" ||
+        activeApp === "cursor" ||
         (currentView === "providers" && modeAppId)
           ? undefined
           : appPageName
@@ -1594,6 +1602,7 @@ function App() {
             </Button>
           )}
           {currentView === "providers" &&
+            activeApp !== "cursor" &&
             (settingsData?.showProviderSearch ?? true) && (
               <HoverTip
                 content={t("provider.searchButtonTip", {
@@ -1612,7 +1621,7 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && (
+          {currentView === "providers" && activeApp !== "cursor" && (
             <Button
               variant="solid"
               size="regular"
@@ -1777,6 +1786,15 @@ function App() {
 
   const renderAppPage = () => {
     const body = (() => {
+      if (activeApp === "cursor") {
+        // Cursor 只有一页：顶部「直连 / 接管」是视图切换，左列供应商、右列模型目录，
+        // 诊断在抽屉里；不再复用通用的供应商列表页和「添加供应商」按钮。
+        return (
+          <Suspense fallback={null}>
+            <CursorGatewayPage />
+          </Suspense>
+        );
+      }
       switch (currentView) {
         case "workspace":
           return <WorkspaceFilesPanel />;
@@ -1823,6 +1841,12 @@ function App() {
             >
               <HermesMemoryPanel onOpenWebUI={openHermesWebUI} />
             </div>
+          );
+        case "cursorTakeover":
+          return (
+            <Suspense fallback={null}>
+              <CursorGatewayPage />
+            </Suspense>
           );
         default:
           return renderProviderList();

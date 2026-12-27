@@ -140,7 +140,7 @@ impl McpService {
             AppType::Copilot => return mcp::copilot::discover_ids(),
             AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
             AppType::Qoder => return mcp::qoder::discover_ids(),
-            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(Vec::new()),
+            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Cursor => return Ok(Vec::new()),
         };
         // 这几个读取器只填内存里的临时结构，不碰原生文件和数据库
         let mut config = MultiAppConfig::default();
@@ -579,6 +579,9 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
             AppType::ZCode => mcp::sync_single_server_to_zcode(&server.id, &server.server)?,
             AppType::Qoder => mcp::qoder::sync(&server.id, Some(&server.server))?,
+            AppType::Cursor => {
+                log::debug!("Cursor does not use CC Switch MCP sync, skipping");
+            }
         }
         Ok(())
     }
@@ -630,6 +633,9 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
             AppType::ZCode => mcp::remove_server_from_zcode(id)?,
             AppType::Qoder => mcp::qoder::sync(id, None)?,
+            AppType::Cursor => {
+                log::debug!("Cursor does not use CC Switch MCP sync, skipping");
+            }
         }
         Ok(())
     }
@@ -672,7 +678,12 @@ impl McpService {
     /// 由 CC Switch 管理 MCP 的应用（Claude Desktop、OpenClaw 不支持）
     pub fn live_sync_apps() -> Vec<AppType> {
         AppType::all()
-            .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
+            .filter(|app| {
+                !matches!(
+                    app,
+                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Cursor
+                )
+            })
             .collect()
     }
 
@@ -723,7 +734,10 @@ impl McpService {
         servers: &IndexMap<String, McpServer>,
         app: &AppType,
     ) -> Result<(), AppError> {
-        if matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop) {
+        if matches!(
+            app,
+            AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Cursor
+        ) {
             return Ok(());
         }
 
@@ -796,7 +810,7 @@ impl McpService {
             AppType::Copilot => return mcp::copilot::import(state, selection),
             AppType::Codebuddy => return mcp::codebuddy::import(state, selection),
             AppType::Qoder => return mcp::qoder::import(state, selection),
-            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
+            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::Cursor => return Ok(0),
         };
 
         let mut temp_config = MultiAppConfig::default();

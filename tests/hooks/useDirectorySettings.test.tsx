@@ -71,6 +71,7 @@ describe("useDirectorySettings", () => {
       if (app === "codex") return "/remote/codex";
       if (app === "gemini") return "/remote/gemini";
       if (app === "grokbuild") return "/remote/grok";
+      if (app === "cursor") return "/remote/cursor";
       if (app === "opencode") return "/remote/opencode";
       if (app === "openclaw") return "/remote/openclaw";
       if (app === "pi") return "/remote/pi";
@@ -106,6 +107,7 @@ describe("useDirectorySettings", () => {
       codex: "/remote/codex",
       gemini: "/remote/gemini",
       grokbuild: "/remote/grok",
+      cursor: "/remote/cursor",
       opencode: "/remote/opencode",
       openclaw: "/remote/openclaw",
       hermes: "/remote/hermes",
@@ -129,6 +131,7 @@ describe("useDirectorySettings", () => {
     ["codex", "codexConfigDir"],
     ["gemini", "geminiConfigDir"],
     ["grokbuild", "grokConfigDir"],
+    ["cursor", "cursorConfigDir"],
     ["opencode", "opencodeConfigDir"],
     ["openclaw", "openclawConfigDir"],
     ["hermes", "hermesConfigDir"],
@@ -389,6 +392,7 @@ describe("useDirectorySettings", () => {
     ["codex", "codexConfigDir", "/home/mock/.codex"],
     ["gemini", "geminiConfigDir", "/home/mock/.gemini"],
     ["grokbuild", "grokConfigDir", "/home/mock/.grok"],
+    ["cursor", "cursorConfigDir", "/home/mock/.config/Cursor/User"],
     ["opencode", "opencodeConfigDir", "/home/mock/.config/opencode"],
     ["openclaw", "openclawConfigDir", "/home/mock/.openclaw"],
     ["hermes", "hermesConfigDir", "/home/mock/.hermes"],

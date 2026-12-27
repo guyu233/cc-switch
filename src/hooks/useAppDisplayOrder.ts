@@ -29,7 +29,7 @@ import {
  * 装了没打开过时还没有配置文件，装在别处（或 Linux 上）时查不到应用本体。
  */
 export async function getDesktopAppStatus(
-  app: "workbuddy" | "zcode",
+  app: "workbuddy" | "zcode" | "cursor",
   edition?: WorkBuddyEdition,
 ) {
   const [config, detected, official] = await Promise.all([
@@ -202,6 +202,7 @@ function resolveAppInstalledStatus(
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
+    cursorInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
     opencodeDesktopInstalled: boolean | null;
@@ -210,6 +211,7 @@ function resolveAppInstalledStatus(
   if (app === "claude-desktop") return ctx.desktopInstalled;
   if (app === "workbuddy") return ctx.workbuddyInstalled;
   if (app === "zcode") return ctx.zcodeInstalled;
+  if (app === "cursor") return ctx.cursorInstalled;
 
   const tool: ToolName | undefined =
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
@@ -307,6 +309,13 @@ export function useAppDisplayOrder(
     enabled: inTauri,
   });
 
+  const { data: cursorStatus, isPending: isCursorStatusPending } = useQuery({
+    queryKey: ["config-status", "cursor"],
+    queryFn: () => getDesktopAppStatus("cursor"),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
+
   const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
     {
       queryKey: ["official-claude-desktop-installation"],
@@ -382,6 +391,12 @@ export function useAppDisplayOrder(
       : !inTauri || isZcodeStatusPending
         ? null
         : false;
+  const cursorInstalled =
+    cursorStatus !== undefined
+      ? Boolean(cursorStatus.installed)
+      : !inTauri || isCursorStatusPending
+        ? null
+        : false;
   const agyDesktopInstalled =
     agyDesktopStatus !== undefined
       ? Boolean(agyDesktopStatus.installed)
@@ -413,6 +428,7 @@ export function useAppDisplayOrder(
         desktopInstalled,
         workbuddyInstalled,
         zcodeInstalled,
+        cursorInstalled,
         agyDesktopInstalled,
         dshDesktopInstalled,
         opencodeDesktopInstalled,
@@ -422,6 +438,7 @@ export function useAppDisplayOrder(
   }, [
     agyDesktopInstalled,
     baseOrder,
+    cursorInstalled,
     desktopInstalled,
     dshDesktopInstalled,
     installReports,

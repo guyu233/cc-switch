@@ -311,7 +311,8 @@
     "formSubtitleStack": "{{app}} (Birleştirme modu)",
     "editCurrentNoticeFile": "Bu, kullanımda olan sağlayıcıdır. Kaydetme şunu yazar:",
     "editCurrentNoticeFileEnd": "hemen; sonraki istek bunu kullanır.",
-    "editCurrentNotice": "Bu, kullanımda olan sağlayıcıdır. Kaydetme hemen etkili olur; sonraki istek yeni ayarları kullanır."
+    "editCurrentNotice": "Bu, kullanımda olan sağlayıcıdır. Kaydetme hemen etkili olur; sonraki istek yeni ayarları kullanır.",
+    "editCurrentNoticeCursor": "Şu anda etkin olan sağlayıcıdır. Kaydetmek ağ geçidi projeksiyonunu hemen günceller ve Cursor yeniden başlatıldıktan sonra etkili olur."
   },
   "codex": {
     "openAiAccount": "OpenAI hesabı",
@@ -404,7 +405,8 @@
       "migrationFinished": "{{count}} eski oturum taşındı. Devam etmek için Codex'i yeniden başlatın.",
       "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. CC Switch bir sonraki açılışta yeniden deneyecek."
     },
-    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın"
+    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın",
+    "cursorRestartRequired": "Başarıyla değiştirildi. Değişiklikleri uygulamak için Cursor'ı yeniden başlatın."
   },
   "confirm": {
     "deleteProvider": "Sağlayıcıyı Sil",
@@ -1194,7 +1196,8 @@
         "invalidResponse": "Hizmet geçersiz veri döndürdü",
         "unavailable": "Hizmet veri sağlayamadı"
       }
-    }
+    },
+    "browsePlaceholderCursor": "ör., %APPDATA%/Cursor/User"
   },
   "apps": {
     "claude": "Claude",
@@ -3913,7 +3916,8 @@
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "otherInstalls": "{{count}} daha fazla yükleme",
     "otherInstallsUpdatable": "{{count}} daha fazla yükleme ({{updatable}} güncellenebilir)",
-    "installsFound": "{{count}} kurulum bulundu"
+    "installsFound": "{{count}} kurulum bulundu",
+    "cursorHelp": "Cursor bir masaüstü uygulamasıdır; buradan yüklenemez veya güncellenemez, kendini günceller. CC Switch sağlayıcılarını yönetir ve Cursor sayfasındaki «Devralma» sekmesinden yerel proxy ile isteklerini devralabilir."
   },
   "appPage": {
     "moreActions": "{{name}} için diğer işlemler",
@@ -3935,7 +3939,8 @@
       "confirmRestartMessage": "{{name}} kapatıldığında çalışan görevler kesintiye uğrar. Şimdi devam edip yeniden başlatılsın mı?",
       "confirmRestart": "Yeniden başlat",
       "dontAskAgain": "Tekrar sorma"
-    }
+    },
+    "takeover": "Devralma"
   },
   "mode": {
     "tabsLabel": "Bağlantı modu",
@@ -5257,6 +5262,279 @@
       "collectFirst": "Qoder henüz kaydedilmemiş {{name}} ile oturum açmış. Geçiş bu oturumun üzerine yazar; önce Yetkilendirme Merkezi'nde kaydedin.",
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
+    }
+  },
+  "cursorGateway": {
+    "beta": "Yerel ağ geçidi",
+    "intro": "Take over Cursor traffic through a local MITM proxy: publish your own provider models into Cursor's model list and run inference with your own API keys; login, usage, marketplace and other traffic pass through untouched.",
+    "footnote": "Devralma açıkken CC Switch Cursor settings.json içinde yalnızca beş anahtarı yönetir: http.proxy, http.proxyKerberosServicePrincipal, http.proxySupport, http.experimental.systemCertificatesV2, cursorAgentHost.remoteInferenceRoute. http.noProxy'ye dokunulmaz, HTTP/2 varsayılan olarak korunur. Geri yükleme özgün / son yazılan / geçerli değerleri karşılaştırır, kullanıcı değişikliklerini korur ve çakışmaları bildirir. Etkinleştirme veya geri yüklemeden sonra Cursor'ı yeniden başlatın.",
+    "platformNote": "macOS / Linux ilk sürüm durumu: varsayılan olarak uyumlu, kullanıcı geri bildirimiyle doğrulama bekleniyor (cihaz üzerinde kabul kaydı henüz yok).",
+    "mode": {
+      "switcherAria": "Doğrudan / devralma görünümleri",
+      "direct": "Doğrudan",
+      "takeover": "Devralma",
+      "directTitle": "Doğrudan (resmi bağlantı)",
+      "directDescription": "Cursor resmi doğrudan bağlantıyı kullanıyor. Bu görünüm yalnızca durumu gösterir; görünüm değiştirmek bağlantıyı değiştirmez. Cursor ayarları yalnızca 'Devralmayı etkinleştir' onayından sonra yazılır.",
+      "takeoverDescription": "Hangi kendi modellerinizin kullanılacağını seçin: solda sağlayıcılar, sağda model kataloğu. Gezinme, kaydetme ve iptal bağlantıyı değiştirmez; yalnızca Önizle → Devralmayı etkinleştir Cursor'a yazar."
+    },
+    "lifecycle": {
+      "not_installed": "Cursor kurulu değil",
+      "installed": "Kurulu · henüz yapılandırılmadı",
+      "config_only": "Yalnızca yapılandırma dosyası var",
+      "providers_configured": "Sağlayıcılar yapılandırıldı · devralma kapalı",
+      "takeover_enabled": "Devralma etkin",
+      "runtime_error": "Çalışma hatası: ayarlar yönetiliyor ama yerel hizmet çalışmıyor",
+      "pending_restore": "Geri yükleme bekliyor: çakışma veya tamamlanmamış geri yükleme",
+      "restored": "Doğrudana geri yüklendi"
+    },
+    "networkPreference": {
+      "http2_default": "HTTP/2 (varsayılan)",
+      "http1_1": "HTTP/1.1 (kullanıcı seçimi)",
+      "unknown": "Bilinmiyor"
+    },
+    "banners": {
+      "notInstalled": "Cursor kurulumu algılanmadı. Sağlayıcı ve modelleri şimdi yapılandırıp kurulumdan sonra devralmayı etkinleştirebilirsiniz.",
+      "runtimeError": "Cursor ayarları hâlâ yerel ağ geçidini gösteriyor ancak yerel hizmet çalışmıyor; Cursor bağlanamaz. Önce doğrudana geri yükleyin.",
+      "pendingRestore": "Yönetilen ayar çakışması var: {{keys}}. Bu anahtarlar dışarıdan değiştirildi; değerleriniz korundu, yerel hizmet çalışmaya devam ediyor.",
+      "migrationNeeded": "Eski prototip verisi bulundu. Önce önizleyin ve geçişi onaylayın (devralma otomatik açılmaz)."
+    },
+    "actions": {
+      "checkStatus": "Durumu kontrol et",
+      "diagnostics": "Tanılama",
+      "restoreDirect": "Doğrudana dön",
+      "retryRestore": "Geri yüklemeyi yeniden dene",
+      "forceRestore": "Zorla doğrudana dön",
+      "addProvider": "Sağlayıcı ekle",
+      "previewSelected": "Seçilenleri önizle ({{count}})",
+      "enableTakeover": "Devralmayı etkinleştir…",
+      "editConnection": "Bağlantıyı düzenle",
+      "refreshCandidates": "Adayları yenile",
+      "manualAdd": "Elle ekle",
+      "deleteProvider": "Sağlayıcıyı sil"
+    },
+    "status": {
+      "connection": "Geçerli bağlantı",
+      "networkPreference": "Ağ tercihi (gerçek protokol değil)",
+      "publishedModels": "Katalogdaki seçili modeller",
+      "ca": "Yerel kök CA",
+      "caTrusted": "Kurulu ve güvenilir",
+      "caUntrusted": "Oluşturuldu, henüz güvenilir değil",
+      "caMissing": "Henüz oluşturulmadı",
+      "settings": "İstemci ayarları",
+      "settingsApplied": "CC Switch tarafından yönetiliyor",
+      "settingsConflict": "Çakışma: yönetilen anahtarlar dışarıdan değiştirildi",
+      "settingsDisabled": "Yönetilmiyor",
+      "proxy": "Yerel proxy",
+      "proxyStopped": "Çalışmıyor",
+      "models": "Yayımlanan modeller",
+      "modelCount": "{{count}} model",
+      "lastRestoredAt": "Son doğrudana dönüş: {{time}}"
+    },
+    "providers": {
+      "title": "Sağlayıcılar",
+      "allSelected": "Tüm seçili modeller",
+      "noProvidersHint": "Henüz sağlayıcı yok. 'Sağlayıcı ekle' ile başlayın.",
+      "enableAria": "{{name}} sağlayıcısını aç veya kapat",
+      "enabled": "Etkin",
+      "disabled": "Devre dışı",
+      "revision": "Katalog revizyonu r{{revision}}"
+    },
+    "protocol": {
+      "openai_chat": "OpenAI Chat",
+      "openai_responses": "OpenAI Responses",
+      "anthropic_messages": "Anthropic Messages",
+      "gemini_native": "Gemini yerel"
+    },
+    "models": {
+      "title": "Model kataloğu",
+      "aliasConflicts": "Sağlayıcılar arası {{count}} aynı takma ad grubu otomatik ayrıştırıldı",
+      "toggleAria": "{{name}} modelini seç veya kaldır",
+      "contextShort": "bağlam {{value}}",
+      "pendingValidation": "Doğrulama bekliyor",
+      "available": "Kullanılabilir",
+      "test": "Test",
+      "settings": "Gelişmiş ayarlar",
+      "searchPlaceholder": "Model / üst akış kimliği / sağlayıcı ara",
+      "all": "Tümü",
+      "selected": "Seçili",
+      "selectAll": "Tümünü seç",
+      "clearAll": "Tümünü kaldır",
+      "discoveryError": "Yenileme başarısız (önceki adaylar korundu): {{error}}",
+      "discoveryStale": "Adres veya kimlik bilgileri değişti; önceki adaylar doğrulama bekliyor. Yeniden yenileyin.",
+      "emptyHint": "Henüz model yok. 'Adayları yenile' veya 'Elle ekle'ye basın.",
+      "noMatch": "Eşleşen model yok.",
+      "candidates": "Yeni bulunan adaylar ({{count}})",
+      "fetchedAt": "Son başarı {{time}}",
+      "candidatesHint": "Adaylar otomatik açılmaz; tıklayınca yapılandırılmış modellere eklenir (işareti kaldırmak kaydı silmez).",
+      "allSelectedHint": "Tüm sağlayıcılardaki seçili ve etkin modeller ({{count}})."
+    },
+    "modelStatus": {
+      "model_disabled": "Not selected",
+      "provider_disabled": "Provider disabled",
+      "missing_base_url": "Missing base URL",
+      "invalid_base_url": "Invalid base URL",
+      "missing_credentials": "Missing API key",
+      "no_models": "No models",
+      "missing_upstream_model": "Missing upstream model",
+      "missing_alias": "Missing model alias",
+      "invalid_settings": "Settings cannot be parsed",
+      "provider_missing": "Source provider deleted",
+      "excluded": "Not effective"
+    },
+    "providerDialog": {
+      "addTitle": "Cursor sağlayıcısı ekle",
+      "editTitle": "Bağlantıyı düzenle",
+      "description": "Sağlayıcılar yalnızca Cursor'a aittir; diğer uygulamaları okumaz veya etkilemez. Ön ayarlar yalnızca varsayılanları doldurur; protokol açıkça seçilir.",
+      "name": "Ad",
+      "preset": "Ön ayar",
+      "presetCustom": "Özel",
+      "protocol": "Protokol",
+      "baseUrl": "Temel URL",
+      "fullUrl": "Temel URL tam uç noktadır (yol eklenmez)",
+      "apiKey": "API anahtarı",
+      "apiKeyKeep": "Mevcut anahtarı korumak için boş bırakın",
+      "clearApiKey": "Kayıtlı API anahtarını sil",
+      "apiKeyHint": "Listeler yalnızca anahtarın ayarlı olup olmadığını gösterir; anahtar geri döndürülmez.",
+      "save": "Kaydet",
+      "nameRequired": "Lütfen bir ad girin",
+      "baseUrlInvalid": "Temel URL http:// veya https:// ile başlamalıdır"
+    },
+    "modelDialog": {
+      "addTitle": "Modeli elle ekle",
+      "editTitle": "Gelişmiş model ayarları",
+      "description": "Modeller kararlı kayıt kimlikleriyle izlenir; ad değiştirmek diğer sağlayıcıları etkilemez.",
+      "alias": "Model takma adı (Cursor'da görünen ad)",
+      "aliasHint": "Sağlayıcılar arası aynı adlara sağlayıcı adı otomatik eklenir.",
+      "displayName": "Görünen ad",
+      "upstreamModel": "Üst akış model kimliği",
+      "contextWindow": "Bağlam penceresi",
+      "maxOutputTokens": "Maks. çıktı token",
+      "reasoningEffort": "Akıl yürütme düzeyi",
+      "effortDefault": "Ayarlanmadı",
+      "effortLow": "Düşük",
+      "effortMedium": "Orta",
+      "effortHigh": "Yüksek",
+      "capImages": "Görsel girişi",
+      "capThinking": "Düşünme / akıl yürütme",
+      "capTools": "Araç çağrıları",
+      "capUnknown": "Bilinmiyor (bildirilmedi)",
+      "capYes": "Destekleniyor",
+      "capNo": "Desteklenmiyor",
+      "capabilitiesHint": "Çözülmeyen yetenekler bilinmiyor olarak kalır; desteklenmeyen parametreler açıkça belirtilir.",
+      "notes": "Notlar",
+      "required": "Model takma adı ve üst akış model kimliği zorunludur",
+      "numberInvalid": "Pozitif tam sayı girin veya boş bırakın",
+      "remove": "Bu modeli sil",
+      "save": "Kaydet"
+    },
+    "preview": {
+      "title": "Seçilenleri önizle",
+      "description": "Aşağıda devralma açıldıktan sonra Cursor'a yayımlanacak model kataloğu ve dışlama nedenleri var. Onaylayana kadar hiçbir şey yazılmaz.",
+      "noModels": "Seçili ve etkin model yok. Önce seçin veya ekleyin.",
+      "willPublish": "Yayımlanacak",
+      "excludedTitle": "Dışlanan öğeler",
+      "aliasConflictTitle": "Sağlayıcılar arası aynı takma adlar (kaynağa göre ayrıştırıldı, tahmin yok):",
+      "restartNote": "Etkinleştirme veya geri yüklemeden sonra Cursor'ı yeniden başlatın.",
+      "http2Note": "HTTP/2 varsayılan olarak açık kalır, ağ tercihiniz korunur; gerçek protokol tanılamada görünür.",
+      "usageNote": "Gerçek istekler kararlı model kimliği ve sağlayıcı kaynağıyla kaydedilir; test istekleri yalnızca tanılamaya gider.",
+      "revision": "Katalog revizyonu {{revision}}",
+      "count": "{{count}} seçili model",
+      "confirmEnable": "Devralmayı etkinleştir"
+    },
+    "diagnostics": {
+      "title": "Cursor tanılaması",
+      "description": "Gerçek durum, protokoller ve maskelenmiş kayıtlar (anahtar, konuşma ve görsel içermez).",
+      "loading": "Yükleniyor…",
+      "statusTitle": "Gerçek durum",
+      "lifecycle": "Yaşam döngüsü",
+      "settingsState": "Yönetilen ayarlar",
+      "proxy": "Local proxy",
+      "settingsPath": "Cursor ayar dosyası",
+      "lastRestoredAt": "Son doğrudana dönüş",
+      "protocolHint": "Ağ tercihi yalnızca kullanıcı ayarıdır; istemci protokolü proxy bağlantısında gözlenir, üst akış protokolü yalnızca sağlayıcı test sonucudur. Üst akış HTTP/2, istemci HTTP/2 kanıtı sayılmaz; gözlenemeyen değerler unknown görünür.",
+      "caTitle": "Yerel kök CA",
+      "recordsTitle": "Tanılama kayıtları",
+      "copyReport": "Maskelenmiş raporu kopyala",
+      "clear": "Temizle",
+      "empty": "Henüz tanılama kaydı yok.",
+      "clientProtocol": "istemci {{value}}",
+      "upstreamProtocol": "üst akış {{value}}",
+      "reportCopied": "Maskelenmiş tanılama raporu kopyalandı",
+      "reportCopyFailed": "Panoya kopyalama başarısız",
+      "cleared": "Tanılama kayıtları temizlendi"
+    },
+    "ca": {
+      "install": "Sertifikayı yükle",
+      "installed": "Yerel kök CA yüklendi",
+      "installFailed": "Sertifika yüklenemedi: {{error}}",
+      "remove": "Güveni kaldır",
+      "removed": "Yerel kök CA güven deposundan kaldırıldı",
+      "removeFailed": "Sertifika kaldırılamadı: {{error}}",
+      "export": "Sertifikayı kopyala (PEM)",
+      "copied": "Sertifika panoya kopyalandı",
+      "copyFailed": "Panoya kopyalama başarısız",
+      "exportFailed": "Sertifika dışa aktarılamadı: {{error}}"
+    },
+    "takeover": {
+      "title": "Takeover",
+      "description": "Start the local proxy and route Cursor through it; only *.cursor.sh is decrypted, everything else is tunnelled.",
+      "switchAria": "Toggle Cursor takeover",
+      "needsCa": "Install and trust the local root CA first — takeover needs it to decrypt Cursor's HTTPS traffic.",
+      "enabled": "Cursor devralması etkinleştirildi",
+      "disabled": "Doğrudana dönüldü; devralma kapatıldı",
+      "enableFailed": "Devralma etkinleştirilemedi: {{error}}",
+      "disableFailed": "Doğrudana dönülemedi: {{error}}",
+      "forceDisabled": "Zorla doğrudana dönüldü",
+      "restartHint": "Uygulamak için Cursor'ı yeniden başlatın.",
+      "noProvider": "Henüz kullanılabilir model yok."
+    },
+    "toast": {
+      "saved": "Kaydedildi",
+      "deleted": "Silindi",
+      "discovered": "{{count}} aday model bulundu",
+      "discoverFailed": "Adaylar yenilenemedi (öncekiler korundu): {{error}}",
+      "testOk": "Model testi geçti ({{ms}}ms · üst akış {{protocol}})",
+      "testFailed": "Model testi başarısız: {{error}}",
+      "selfCheckOk": "Yerel öz denetim geçti (model isteği yapılmadı)",
+      "selfCheckIssues": "Öz denetim sorun buldu; tanılamaya bakın"
+    },
+    "migration": {
+      "open": "Geçişi önizle",
+      "title": "Eski prototip verisini taşı",
+      "description": "Salt okunur tarama → fark önizlemesi → onayınız → sürümlü yazma ve doğrulama. Önce geri alma noktası yazılır; geçiş devralmayı asla otomatik açmaz.",
+      "scanning": "Taranıyor…",
+      "notNeeded": "Taşınacak veri yok.",
+      "selected": "Varsayılan seçili",
+      "unselected": "Korunur, seçili değil",
+      "orphans": "Eski kayıtta olup veritabanında olmayan sağlayıcılar (yalnızca rapor): {{list}}",
+      "takeoverNote": "Geçişten sonra devralma otomatik açılmaz ve Cursor ağ tercihleri değişmez.",
+      "currentProvider": "Eski geçerli sağlayıcı: {{id}}",
+      "rollback": "Geçişi geri al",
+      "apply": "Geçişi onayla",
+      "applied": "{{count}} sağlayıcı taşındı",
+      "rolledBack": "{{count}} sağlayıcı geri alındı"
+    }
+  },
+  "cursor": {
+    "gateway": {
+      "form": {
+        "baseUrl": "Base URL",
+        "baseUrlHint": "İstekler {baseUrl}/chat/completions adresine gider; .../v1 gibi sürüm yolunu ekleyin",
+        "baseUrlInvalid": "Base URL http:// veya https:// ile başlamalıdır.",
+        "apiKeyRequired": "Bir API anahtarı girin.",
+        "models": "Modeller",
+        "modelsHint": "Model kimliği Cursor'da görünen addır ve sağlayıcılar arasında benzersiz olmalıdır; üst kaynak model sağlayıcıya gönderilen gerçek model adıdır.",
+        "addModel": "Model ekle",
+        "removeModel": "Modeli kaldır",
+        "modelId": "Cursor'da görünen model kimliği",
+        "displayName": "Görünen ad",
+        "displayNamePlaceholder": "Modelim",
+        "upstreamModel": "Üst kaynak model",
+        "modelIdRequired": "Bir model kimliği girin.",
+        "upstreamModelRequired": "Üst kaynak modeli girin.",
+        "modelsRequired": "En az bir model ekleyin.",
+        "modelIdDuplicate": "Model kimlikleri benzersiz olmalıdır."
+      }
     }
   }
 }

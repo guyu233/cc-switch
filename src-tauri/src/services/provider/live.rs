@@ -53,6 +53,7 @@ pub(crate) fn provider_exists_in_live_config(
         | AppType::Codex
         | AppType::Gemini
         | AppType::GrokBuild
+        | AppType::Cursor
         | AppType::Agy => Ok(false),
     }
 }
@@ -78,6 +79,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Codex
         | AppType::Gemini
         | AppType::GrokBuild
+        | AppType::Cursor
         | AppType::Pi
         | AppType::Kimi
         | AppType::Dsh
@@ -365,6 +367,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder
+        | AppType::Cursor
         | AppType::ClaudeDesktop => false,
     }
 }
@@ -450,7 +453,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => Ok(settings.clone()),
+        | AppType::Qoder
+        | AppType::Cursor => Ok(settings.clone()),
     }
 }
 
@@ -492,6 +496,11 @@ pub(crate) fn write_live_for_state(
     if matches!(app_type, AppType::Agy) {
         // Antigravity 同理：只替换 config.json 的网关块，不换登录。
         super::agy_direct::reapply(db, Some(provider), provider)?;
+        return Ok(());
+    }
+    if matches!(app_type, AppType::Cursor) {
+        // Cursor：从全部 Cursor 供应商行重建无密钥目录快照（不再有单家投影）。
+        super::cursor_direct::rebuild_catalog(db)?;
         return Ok(());
     }
     if matches!(app_type, AppType::Copilot) {
@@ -654,6 +663,13 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
                 "grokbuild.live.requires_engine",
                 "Grok Build 配置只能经关键字段写入流程写入",
                 "Grok Build configuration must be written through the key-field write flow",
+            ));
+        }
+        AppType::Cursor => {
+            return Err(AppError::localized(
+                "cursor.live.requires_engine",
+                "Cursor 供应商只能经 Cursor 供应商流程写入网关注册表",
+                "Cursor providers must be written through the Cursor provider flow",
             ));
         }
         AppType::OpenCode => {
@@ -1205,6 +1221,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
             Ok(config)
         }
         AppType::GrokBuild => crate::grok_config::read_grok_live_settings(),
+        AppType::Cursor => super::cursor_direct::read_live_settings(),
         AppType::OpenClaw => {
             use crate::openclaw_config::{get_openclaw_config_path, read_openclaw_config};
 
@@ -1301,6 +1318,10 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             crate::grok_config::validate_config_toml(config)?;
             crate::grok_config::strip_grok_mcp_servers_from_settings(&mut settings)?;
             settings
+        }
+        AppType::Cursor => {
+            // Cursor 没有单家直连配置可导入：供应商目录以 providers 表为准。
+            return Ok(false);
         }
         AppType::Claude => {
             let settings_path = get_claude_settings_path();

@@ -557,6 +557,8 @@ export interface Settings {
   geminiConfigDir?: string;
   // 覆盖 Grok Build 配置目录（可选）
   grokConfigDir?: string;
+  // 覆盖 Cursor 用户配置目录（settings.json 所在目录，可选）
+  cursorConfigDir?: string;
   // 覆盖 OpenCode 配置目录（可选）
   opencodeConfigDir?: string;
   // 覆盖 OpenClaw 配置目录（可选）

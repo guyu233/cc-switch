@@ -57,6 +57,7 @@ const SWITCH_APPS: AppId[] = [
   "gemini",
   "grokbuild",
   "claude-desktop",
+  "cursor",
 ];
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -380,7 +381,9 @@ export function EditProviderDialog({
       <Notice
         tone="neutral"
         title={
-          liveFile ? (
+          appId === "cursor" ? (
+            t("provider.editCurrentNoticeCursor")
+          ) : liveFile ? (
             <>
               {t("provider.editCurrentNoticeFile")}{" "}
               <code className="font-mono text-caption">{liveFile}</code>
