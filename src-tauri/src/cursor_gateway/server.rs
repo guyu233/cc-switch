@@ -23,6 +23,7 @@ use tokio::sync::mpsc;
 use tokio::time::sleep;
 
 use super::account_response::{self, AccountCache, RpcKind};
+use super::features;
 use super::catalog;
 use super::config::{ConfigStore, GatewayConfig, ModelConfig, ProviderConfig};
 use super::diagnostics::{self, DiagnosticLog, DiagnosticRecord};
@@ -146,6 +147,10 @@ pub struct LocalRun {
     pub api_key: String,
     pub client_protocol: String,
     pub conversation_id: Option<String>,
+    /// P3c 元数据：功能分类（agent/tab/commit/checkpoint/mcp/molten/other）。
+    pub feature: String,
+    /// P3c 元数据：窗口类型（ide/agents_window/remote_agent_host/unknown）。
+    pub window_type: String,
 }
 
 #[derive(Debug, Clone)]
@@ -666,11 +671,12 @@ async fn bidi_append(State(state): State<Arc<AppState>>, request: Request<Body>)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("unknown")
         .to_string();
+    let window_type = window_type_from_headers(parts.headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()));
     let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
     };
-    match route_bidi(&state, &bytes, &client_protocol) {
+    match route_bidi(&state, &bytes, &client_protocol, &window_type) {
         Ok(BidiDecision::Local) => proto_response(aiserver::BidiAppendResponse {}.encode_to_vec()),
         Ok(BidiDecision::Forward) => {
             let rebuilt = Request::from_parts(parts, Body::from(bytes));
@@ -684,6 +690,7 @@ fn route_bidi(
     state: &AppState,
     body: &[u8],
     client_protocol: &str,
+    window_type: &str,
 ) -> Result<BidiDecision, AppError> {
     let request: aiserver::BidiAppendRequest = proto::decode_unary(body)?;
     let request_id = request
@@ -749,6 +756,8 @@ fn route_bidi(
                 api_key,
                 client_protocol: client_protocol.to_string(),
                 conversation_id: run.conversation_id.clone(),
+                feature: features::classify_feature("/aiserver.v1.BidiService/BidiAppend").to_string(),
+                window_type: window_type.to_string(),
             },
         );
         return Ok(BidiDecision::Local);
@@ -758,7 +767,13 @@ fn route_bidi(
 }
 
 async fn run_sse(State(state): State<Arc<AppState>>, request: Request<Body>) -> Response<Body> {
+    let path = request.uri().path().to_string();
     let (parts, body) = request.into_parts();
+    let user_agent = parts
+        .headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string());
     let client_protocol = parts
         .headers
         .get(CLIENT_PROTOCOL_HEADER)
@@ -789,15 +804,39 @@ async fn run_sse(State(state): State<Arc<AppState>>, request: Request<Body>) -> 
         // 上游会话，或等不到对应的 BidiAppend：交回真实上游处理。
         _ => {
             let mut record = DiagnosticRecord::new("client_request", "ok");
+            let feature = features::classify_feature(&path);
+            let window_type = features::classify_window(&path, user_agent.as_deref());
             record.request_source = "cursor_official".into();
-            record.client_protocol = client_protocol;
+            record.client_protocol = client_protocol.clone();
+            if window_type != "unknown" {
+                record.window_kind = window_type.to_string();
+            }
             record.network_preference = state.network_preference();
             record.detail = Some("forwarded to Cursor upstream (official model or unmanaged session)".into());
             state.diagnostics.append(&record);
+            let started = std::time::Instant::now();
             let rebuilt = Request::from_parts(parts, Body::from(bytes));
-            forward_response(&state, rebuilt).await
+            let response = forward_response(&state, rebuilt).await;
+            let status = response.status().as_u16();
+            if let Some(db) = state.db.as_ref() {
+                usage::record_official_passthrough(
+                    db,
+                    &id.request_id,
+                    &client_protocol,
+                    feature,
+                    window_type,
+                    status,
+                    started.elapsed().as_millis() as u64,
+                );
+            }
+            response
         }
     }
+}
+
+/// 由 User-Agent 等显式信号推导窗口类型（无法判断时 `unknown`，不臆测 IDE）。
+fn window_type_from_headers(user_agent: Option<&str>) -> String {
+    features::classify_window("/aiserver.v1.BidiService/BidiAppend", user_agent).to_string()
 }
 
 fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Response<Body> {

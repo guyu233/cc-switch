@@ -97,8 +97,8 @@ pub fn record_client_request(
         pricing_tier: None,
         cursor_meta: Some(CursorLogMeta {
             request_source: "byok".to_string(),
-            feature: "agent".to_string(),
-            window_type: "unknown".to_string(),
+            feature: run.feature.clone(),
+            window_type: run.window_type.clone(),
             upstream_protocol: outcome.and_then(|o| o.upstream_protocol.clone()),
             client_protocol: Some(run.client_protocol.clone()),
             error_kind: report.error.as_ref().map(|error| error.kind.to_string()),
@@ -107,6 +107,66 @@ pub fn record_client_request(
     };
     if let Err(error) = logger.log_request(&log) {
         log::warn!("[CursorGateway] 写入 Cursor 请求日志失败: {error}");
+    }
+}
+
+/// 官方透传请求（未知/Auto/官方模型或未托管会话）同样写入统一请求日志，
+/// 明确标记 `cursor_official`，不计价、不记 token（真实用量仍归 Cursor 官方账单），
+/// 避免出现「隐式换供应商」或官方请求在用量页里消失。
+pub fn record_official_passthrough(
+    db: &Database,
+    request_id: &str,
+    client_protocol: &str,
+    feature: &str,
+    window_type: &str,
+    status_code: u16,
+    duration_ms: u64,
+) {
+    let logger = UsageLogger::new(db);
+    let usage = TokenUsage {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        cache_creation_1h_tokens: 0,
+        model: None,
+        message_id: None,
+    };
+    let success = (200..300).contains(&status_code);
+    let log = RequestLog {
+        request_id: format!("cursor:{request_id}"),
+        provider_id: "cursor-official".to_string(),
+        app_type: CURSOR_APP_TYPE.to_string(),
+        model: String::new(),
+        request_model: String::new(),
+        pricing_model: String::new(),
+        usage,
+        cost: None,
+        latency_ms: duration_ms,
+        first_token_ms: None,
+        status_code,
+        error_message: if success {
+            None
+        } else {
+            Some(format!("cursor_official status {status_code}"))
+        },
+        session_id: None,
+        provider_type: Some("cursor_official".to_string()),
+        is_streaming: true,
+        cost_multiplier: "1.0".to_string(),
+        pricing_tier: None,
+        cursor_meta: Some(CursorLogMeta {
+            request_source: "cursor_official".to_string(),
+            feature: feature.to_string(),
+            window_type: window_type.to_string(),
+            upstream_protocol: None,
+            client_protocol: Some(client_protocol.to_string()),
+            error_kind: if success { None } else { Some("upstream_error".to_string()) },
+            is_test: false,
+        }),
+    };
+    if let Err(error) = logger.log_request(&log) {
+        log::warn!("[CursorGateway] 写入官方透传请求日志失败: {error}");
     }
 }
 
@@ -151,6 +211,8 @@ mod tests {
             api_key: "sk-test".into(),
             client_protocol: "h2".into(),
             conversation_id: Some("conv-1".into()),
+            feature: "agent".into(),
+            window_type: "ide".into(),
         }
     }
 
@@ -209,5 +271,53 @@ mod tests {
         // 全部日志仍然只有这一条，且可按 cursor 单独筛出。
         let all = db.get_request_logs(&LogFilters::default(), 0, 20).unwrap();
         assert_eq!(all.total, 1);
+        let (src, feature, window, test_flag): (String, String, String, i64) = {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT request_source, feature, window_type, is_test FROM proxy_request_logs WHERE request_id = 'cursor:req-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(src, "byok");
+        assert_eq!(feature, "agent");
+        assert_eq!(window, "ide");
+        assert_eq!(test_flag, 0);
+    }
+
+    #[test]
+    fn official_passthrough_is_logged_as_cursor_official_without_tokens() {
+        let db = Database::memory().unwrap();
+        record_official_passthrough(&db, "req-off", "h2", "tab", "agents_window", 200, 15);
+        let logs = db
+            .get_request_logs(
+                &LogFilters {
+                    app_type: Some(CURSOR_APP_TYPE.into()),
+                    ..Default::default()
+                },
+                0,
+                20,
+            )
+            .unwrap();
+        assert_eq!(logs.total, 1);
+        let log = &logs.data[0];
+        assert_eq!(log.provider_id, "cursor-official");
+        let (src, feature, window): (String, String, String) = {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT request_source, feature, window_type FROM proxy_request_logs WHERE request_id = 'cursor:req-off'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(src, "cursor_official");
+        assert_eq!(feature, "tab");
+        assert_eq!(window, "agents_window");
+        assert_eq!(log.input_tokens, 0);
+        assert_eq!(log.output_tokens, 0);
+        assert_eq!(log.total_cost_usd, "0");
+        assert_eq!(log.status_code, 200);
     }
 }
