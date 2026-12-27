@@ -63,6 +63,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     /// Q11(B) 响应层 Free 权益缓存（按 token SHA-256，TTL 5 分钟）。
     pub account_cache: AccountCache,
+    /// P3b 长会话/checkpoint 内存状态（不落盘，进程退出即清空）。
+    pub sessions: Arc<super::session::SessionStore>,
     /// 仅测试注入：给出时凭据只从这个表读取，不碰进程级内存凭据表，
     /// 避免并行测试互相覆盖凭据造成偶发失败。生产路径保持 `None`。
     pub injected_credentials: Option<HashMap<String, String>>,
@@ -94,6 +96,7 @@ impl AppState {
             diagnostics,
             data_dir,
             account_cache: AccountCache::new(),
+            sessions: Arc::new(super::session::SessionStore::default()),
             injected_credentials: None,
         })
     }
@@ -844,6 +847,7 @@ fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Re
     let http = state.http.clone();
     let db = state.db.clone();
     let diagnostics_log = state.diagnostics.clone();
+    let sessions = state.sessions.clone();
     let network_preference = state.network_preference();
     tokio::spawn(async move {
         let report =
@@ -883,6 +887,28 @@ fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Re
         diagnostics_log.append(&record);
         if let Some(db) = &db {
             usage::record_client_request(db, &run, &report, &request_id);
+        }
+        if let Some(conv) = run.conversation_id.as_deref() {
+            // 长会话状态只保存在内存：记录本轮模型/结果元数据并自动压缩 + checkpoint。
+            sessions.record_turn(
+                conv,
+                "user",
+                &format!(
+                    "model={} feature={} window={}",
+                    run.model.id, run.feature, run.window_type
+                ),
+            );
+            sessions.record_turn(
+                conv,
+                "assistant",
+                &format!("result={result} status={} ms={}", report.status_code(), report.duration_ms),
+            );
+            sessions.with_session(conv, |state| {
+                if state.turns.len() >= 120 {
+                    state.save_checkpoint("auto");
+                    state.compact(40);
+                }
+            });
         }
     });
     let stream = async_stream::stream! {
