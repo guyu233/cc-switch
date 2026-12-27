@@ -18,6 +18,7 @@
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
 | Cursor 网关 Rust 单元测试 | `cargo test --lib cursor_gateway -- --test-threads=8` | **54 passed / 0 failed / 1 ignored**，连续多轮稳定 |
+| Windows 本地 CA 信任往返 | `cargo test --lib cursor_gateway::ca::tests::platform_trust_roundtrip -- --ignored` | **通过**：在系统信任库中临时信任测试根证书并移除（2026-12-27 在 Windows 测试机显式运行） |
 | 共享供应商服务 Rust 测试 | `cargo test --lib services::provider -- --test-threads=4` | **292 passed / 0 failed** |
 | Rust 编译检查 | `cargo check` | 通过，无警告 |
 | 前端类型检查 | `pnpm typecheck` | 通过 |
@@ -26,7 +27,8 @@
 
 说明：
 
-- 忽略的 1 个测试是 `cursor_gateway::ca::tests::platform_trust_roundtrip`，它会修改操作系统信任库，只在显式加 `--ignored` 时运行，未在自动化检查中执行。
+- 默认被忽略的 1 个测试是 `cursor_gateway::ca::tests::platform_trust_roundtrip`（会修改操作系统信任库）；本次已在 Windows 测试机上显式加 `--ignored` 运行并通过，测试结束后会把临时测试证书从信任库移除。
+- 测试机环境（只读观察，未进行真机验收）：已安装 Cursor `3.36.4`；`%APPDATA%\Cursor\User\settings.json` 存在。账号权益、窗口行为与模型调用均未在本机验证。
 - `tests/integration/App.test.tsx` 的 3 个失败与 Cursor 改动无关，属分支已有的测试债：
   - `covers basic provider flows via real hooks`、`opens the shared add-provider dialog from Qoder's standard header`：在干净 `HEAD`（`8bd49eb59`）的临时 worktree 上用同一命令运行也是 **2 failed / 28 passed**。
   - `keeps the unsaved guard when re-clicking the current page`：在基线 `HEAD` 单独运行同一用例同样 10 秒超时（顺序/计时敏感的不稳定用例），并非本次引入。
@@ -118,7 +120,7 @@
 2. **四类协议仅有无真实上游的单测与模拟上游测试**（请求体、SSE 解析、错误映射、取消、图片 part），未对真实供应商逐家联调。
 3. **高级能力未真实验证**：图片输入、多轮对话、推理强度、上下文窗口、最大输出 Token、缓存统计只有代码路径与单测级覆盖。
 4. **macOS / Linux 无真机验收记录**：按「默认兼容，待用户反馈验证」发布，不宣称已通过。
-5. **CA 信任往返测试默认忽略**：需要显式运行 `cargo test --lib cursor_gateway::ca::tests::platform_trust_roundtrip -- --ignored`（会改动操作系统信任库，仅在测试机执行）。
+5. **CA 信任往返测试默认忽略**：需要显式运行 `cargo test --lib cursor_gateway::ca::tests::platform_trust_roundtrip -- --ignored`（会改动操作系统信任库）；本次已在 Windows 测试机显式运行并通过，但未验证所有平台。
 6. **未构建 Windows 安装包**，未验证安装 / 升级 / 卸载路径与发布反馈入口。
 7. **分支已有前端测试债**：`tests/integration/App.test.tsx` 的 3 个失败与本次改动无关（见 §2），未在本次修复。
 8. **提交未按 P0–P4 拆分**：方案 §8.9 建议的 6 个分段提交无法落地——原有未提交的 Cursor 原型与本次重写文件交织在同一批文件中，拆开会得到无法独立编译的提交。本次以整体实现提交 + 文档提交交付，回滚以整体 `git revert` 为单位。
