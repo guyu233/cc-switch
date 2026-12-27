@@ -22,8 +22,21 @@ fn app() -> &'static AppType {
 }
 
 /// 从数据库的所有 Cursor 供应商行重建有效目录快照与内存凭据表（写入应用的配置目录）。
+///
+/// 测试构建中只刷新内存凭据表、不写真实用户数据目录：否则跑
+/// `cargo test --lib services::provider` 会把测试夹具写进 `~/.cc-switch/cursor-gateway/catalog.json`。
 pub(crate) fn rebuild_catalog(db: &Database) -> Result<GatewayConfig, AppError> {
-    rebuild_catalog_to(db, &crate::config::get_app_config_dir())
+    #[cfg(test)]
+    {
+        resolve_catalog(db).map(|(catalog, credentials)| {
+            catalog::replace_credentials(credentials);
+            catalog
+        })
+    }
+    #[cfg(not(test))]
+    {
+        rebuild_catalog_to(db, &crate::config::get_app_config_dir())
+    }
 }
 
 /// 同 [`rebuild_catalog`]，但目录快照写到指定的数据目录（隔离环境 / 迁移 / 测试）。
@@ -31,6 +44,15 @@ pub(crate) fn rebuild_catalog_to(
     db: &Database,
     data_dir: &std::path::Path,
 ) -> Result<GatewayConfig, AppError> {
+    let (resolution, credentials) = resolve_catalog(db)?;
+    catalog::replace_credentials(credentials);
+    ConfigStore::from_data_dir(data_dir).save(&resolution)?;
+    Ok(resolution)
+}
+
+fn resolve_catalog(
+    db: &Database,
+) -> Result<(GatewayConfig, std::collections::HashMap<String, String>), AppError> {
     let providers = db.get_all_providers(app())?;
     let mut rows = Vec::with_capacity(providers.len());
     for provider in providers.values() {
@@ -47,9 +69,7 @@ pub(crate) fn rebuild_catalog_to(
         }
     }
     let resolution = catalog::build_catalog(&rows);
-    catalog::replace_credentials(resolution.credentials);
-    ConfigStore::from_data_dir(data_dir).save(&resolution.catalog)?;
-    Ok(resolution.catalog)
+    Ok((resolution.catalog, resolution.credentials))
 }
 
 /// 新增供应商前：补齐稳定 entryId、写入首个修订号、校验结构（允许空模型草稿）。
