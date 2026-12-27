@@ -4,6 +4,7 @@
 //! 协议细节（OpenAI Chat / OpenAI Responses / Anthropic Messages / Gemini 原生）都在
 //! `adapters` 里；这里负责消息构造、取消传播、结束帧与用量/错误收尾。
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,14 +13,23 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 
 pub use super::adapters::{
-    AdapterError, AdapterRequest, ChatMessage, FrameSender, MessagePart, ModelOptions, UsageOutcome,
+    AdapterError, AdapterRequest, ChatMessage, FrameSender, MessagePart, ModelOptions, ToolCall,
+    ToolDefinition, UsageOutcome,
 };
 use super::adapters::{self};
 use super::config::{ModelConfig, ProviderConfig};
 use super::proto::{self, agent};
+use super::tools;
 
-pub const SYSTEM_PROMPT: &str =
-    "You are a coding assistant embedded in the user's IDE. Answer concisely in Markdown.";
+pub const SYSTEM_PROMPT: &str = "You are Cursor's AI coding agent, running inside the user's IDE workspace. \
+You can inspect and modify files in the workspace through the provided tools (read_file, write_file, \
+edit_file, list_dir, grep). Use tools whenever the answer depends on the actual contents of the workspace; \
+prefer relative paths inside the workspace. After the tools finish, answer the user concisely in Markdown. \
+Never invent file contents you have not read.";
+
+/// 单个任务里最多允许的工具回合数，避免模型死循环消耗额度。
+pub const MAX_TOOL_ROUNDS: usize = 8;
+const MAX_RULE_CHARS: usize = 24_000;
 
 fn image_part(image: &agent::ConversationHistoryImageContent) -> MessagePart {
     let fallback = image.mime_type.as_deref().unwrap_or("image/png");
@@ -27,19 +37,114 @@ fn image_part(image: &agent::ConversationHistoryImageContent) -> MessagePart {
     MessagePart::Image { media_type, data }
 }
 
-/// 历史消息在前，本轮用户消息在后；跳过空消息与与本轮重复的历史尾项。
-pub fn build_messages(request: &agent::AgentRunRequest) -> Vec<ChatMessage> {
-    let mut messages = vec![ChatMessage::text("system", SYSTEM_PROMPT)];
-    let Some(user_action) = request
+fn user_action_of(request: &agent::AgentRunRequest) -> Option<&agent::UserMessageAction> {
+    request
         .action
         .as_ref()
         .and_then(|action| action.action.as_ref())
         .map(|action| match action {
             agent::conversation_action::Action::UserMessageAction(action) => action,
         })
-    else {
+}
+
+/// 从 Cursor 请求的 `request_context.env` 解析工作区根目录（供本地工具限定范围）。
+pub fn workspace_root_for(request: &agent::AgentRunRequest) -> Option<PathBuf> {
+    let env = user_action_of(request)?.request_context.as_ref()?.env.as_ref()?;
+    let project_folder = env.project_folder.trim();
+    let cwd = env
+        .process_working_directory
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let has_workspace = env.workspace_paths.iter().any(|path| !path.trim().is_empty())
+        || !project_folder.is_empty()
+        || cwd.is_some();
+    if !has_workspace {
+        return None;
+    }
+    let root = tools::workspace_root(
+        &env.workspace_paths,
+        (!project_folder.is_empty()).then_some(project_folder),
+        cwd,
+    );
+    root.is_dir().then_some(root)
+}
+
+/// 仅当 Cursor 请求提供了工作区路径时才向模型暴露本地工具。
+pub fn tool_definitions_for(request: &agent::AgentRunRequest) -> Vec<ToolDefinition> {
+    if workspace_root_for(request).is_some() {
+        tools::definitions()
+    } else {
+        Vec::new()
+    }
+}
+
+/// 组装 system 提示词：CCS 基线 + Cursor 下发的自定义提示词 + 项目规则 + 工作区路径。
+fn system_prompt_for(request: &agent::AgentRunRequest, action: &agent::UserMessageAction) -> String {
+    let mut prompt = String::from(SYSTEM_PROMPT);
+    if let Some(custom) = request
+        .custom_system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        prompt.push_str("\n\n## Cursor 提供的附加指令\n");
+        prompt.push_str(&custom.chars().take(MAX_RULE_CHARS).collect::<String>());
+    }
+    if let Some(context) = &action.request_context {
+        let mut rule_budget = MAX_RULE_CHARS;
+        let mut rules = String::new();
+        for rule in &context.rules {
+            if rule_budget == 0 {
+                break;
+            }
+            let content = rule.content.trim();
+            if content.is_empty() {
+                continue;
+            }
+            let clipped: String = content.chars().take(rule_budget).collect();
+            rule_budget = rule_budget.saturating_sub(clipped.chars().count());
+            rules.push_str(&format!("\n### {}\n{}\n", rule.full_path, clipped));
+        }
+        if !rules.is_empty() {
+            prompt.push_str("\n\n## 项目规则（来自工作区）\n");
+            prompt.push_str(rules.trim());
+        }
+        if let Some(env) = &context.env {
+            if let Some(root) = env
+                .workspace_paths
+                .iter()
+                .find(|path| !path.trim().is_empty())
+                .map(String::as_str)
+                .or_else(|| (!env.project_folder.trim().is_empty()).then_some(env.project_folder.as_str()))
+            {
+                prompt.push_str("\n\n## 工作区\n工作区根目录：`");
+                prompt.push_str(root.trim());
+                prompt.push_str("`。工具路径均相对于该目录。");
+            }
+        }
+    }
+    prompt
+}
+
+/// 历史消息在前，本轮用户消息在后；跳过空消息与与本轮重复的历史尾项。
+pub fn build_messages(request: &agent::AgentRunRequest) -> Vec<ChatMessage> {
+    let mut messages = Vec::new();
+    let Some(user_action) = user_action_of(request) else {
+        messages.push(ChatMessage::text("system", SYSTEM_PROMPT));
         return messages;
     };
+    messages.push(ChatMessage::text(
+        "system",
+        system_prompt_for(request, user_action),
+    ));
+
+    for prepend in &user_action.prepend_user_messages {
+        let text = prepend.text.trim();
+        if !text.is_empty() {
+            messages.push(ChatMessage::text("user", text.to_string()));
+        }
+    }
 
     if let Some(history) = &user_action.conversation_history {
         for message in &history.messages {
@@ -47,10 +152,7 @@ pub fn build_messages(request: &agent::AgentRunRequest) -> Vec<ChatMessage> {
                 Some(agent::conversation_history_message::Message::User(user)) => {
                     let parts = user_message_parts(user);
                     if !parts.is_empty() {
-                        messages.push(ChatMessage {
-                            role: "user",
-                            parts,
-                        });
+                        messages.push(ChatMessage::user_with_parts(parts));
                     }
                 }
                 Some(agent::conversation_history_message::Message::Assistant(assistant)) => {
@@ -147,7 +249,35 @@ impl RunReport {
     }
 }
 
-/// 给一条本地 Run 推流：思考耗时 → 文本/思考增量 → TurnEnded → 结束帧。
+/// 合并多轮工具回合的用量（多轮请求的输入 token 累加，缓存字段同步累加）。
+fn merge_usage(acc: &mut Option<UsageOutcome>, next: &UsageOutcome) {
+    let add = |slot: &mut Option<i64>, value: Option<i64>| {
+        if let Some(value) = value {
+            *slot = Some(slot.unwrap_or(0).saturating_add(value));
+        }
+    };
+    match acc {
+        Some(current) => {
+            add(&mut current.input_tokens, next.input_tokens);
+            add(&mut current.output_tokens, next.output_tokens);
+            add(&mut current.reasoning_tokens, next.reasoning_tokens);
+            add(&mut current.cache_read_tokens, next.cache_read_tokens);
+            add(&mut current.cache_creation_tokens, next.cache_creation_tokens);
+            if next.finish_reason.is_some() {
+                current.finish_reason = next.finish_reason.clone();
+            }
+            if next.upstream_protocol.is_some() {
+                current.upstream_protocol = next.upstream_protocol.clone();
+            }
+            if next.http_status.is_some() {
+                current.http_status = next.http_status;
+            }
+        }
+        None => *acc = Some(next.clone()),
+    }
+}
+
+/// 给一条本地 Run 推流：思考耗时 → 文本/思考增量 →（工具回合）→ TurnEnded → 结束帧。
 /// 任何失败都以 Connect 错误结束帧收尾，不向客户端假报成功。
 pub async fn drive_local_run(
     http: &reqwest::Client,
@@ -155,6 +285,8 @@ pub async fn drive_local_run(
     model: &ModelConfig,
     api_key: &str,
     messages: &[ChatMessage],
+    tools: &[ToolDefinition],
+    workspace_root: Option<&Path>,
     tx: FrameSender,
 ) -> RunReport {
     let started = Instant::now();
@@ -176,16 +308,64 @@ pub async fn drive_local_run(
     });
 
     let options = ModelOptions::from_model(model);
-    let request = AdapterRequest {
-        protocol: provider.protocol,
-        base_url: &provider.base_url,
-        full_url: provider.full_url,
-        api_key,
-        upstream_model: &model.upstream_model,
-        messages,
-        options: &options,
-    };
-    let result = adapters::stream(http, &request, &inner_tx).await;
+    // 没有可用工作区根目录时不向模型暴露本地工具，避免在不确定的目录里读写。
+    let active_tools: &[ToolDefinition] = if workspace_root.is_some() { tools } else { &[] };
+    let mut conversation: Vec<ChatMessage> = messages.to_vec();
+    let mut merged: Option<UsageOutcome> = None;
+    let mut failure: Option<AdapterError> = None;
+
+    for round in 0..MAX_TOOL_ROUNDS {
+        let request = AdapterRequest {
+            protocol: provider.protocol,
+            base_url: &provider.base_url,
+            full_url: provider.full_url,
+            api_key,
+            upstream_model: &model.upstream_model,
+            messages: &conversation,
+            options: &options,
+            tools: active_tools,
+        };
+        let turn = match adapters::stream_tool_turn(http, &request, &inner_tx).await {
+            Ok(turn) => turn,
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        };
+        merge_usage(&mut merged, &turn.outcome);
+        if turn.tool_calls.is_empty() {
+            break;
+        }
+        let Some(root) = workspace_root else {
+            failure = Some(AdapterError {
+                kind: "tool_loop",
+                status: None,
+                message: "model requested workspace tools but Cursor did not provide a workspace path".into(),
+            });
+            break;
+        };
+        if round + 1 >= MAX_TOOL_ROUNDS {
+            failure = Some(AdapterError {
+                kind: "tool_loop",
+                status: None,
+                message: format!("tool loop exceeded {MAX_TOOL_ROUNDS} rounds"),
+            });
+            break;
+        }
+        conversation.push(ChatMessage::assistant_with_tools(
+            turn.text.clone(),
+            turn.tool_calls.clone(),
+        ));
+        for call in &turn.tool_calls {
+            let result = tools::execute(call, root).await;
+            conversation.push(ChatMessage::tool_result(
+                result.call_id,
+                result.name,
+                result.content,
+                result.is_error,
+            ));
+        }
+    }
     drop(inner_tx);
     let _ = forward.await;
 
@@ -193,8 +373,25 @@ pub async fn drive_local_run(
     let first_token_ms = if raw_first == 0 { None } else { Some(raw_first - 1) };
     let duration_ms = started.elapsed().as_millis() as u64;
 
-    match result {
-        Ok(outcome) => {
+    if let Some(error) = failure {
+        let cancelled = error.kind == "cancelled";
+        let _ = tx
+            .send(Ok(proto::encode_error_end_stream(
+                error.cursor_code(),
+                &error.message,
+            )))
+            .await;
+        return RunReport {
+            outcome: merged,
+            error: Some(error),
+            duration_ms,
+            first_token_ms,
+            cancelled,
+        };
+    }
+
+    match merged {
+        Some(outcome) => {
             let elapsed_ms = started.elapsed().min(Duration::from_secs(3600)).as_millis() as i32;
             let _ = tx
                 .send(Ok(proto::encode_message(&agent::thinking_completed(
@@ -213,8 +410,12 @@ pub async fn drive_local_run(
                 cancelled: false,
             }
         }
-        Err(error) => {
-            let cancelled = error.kind == "cancelled";
+        None => {
+            let error = AdapterError {
+                kind: "upstream",
+                status: None,
+                message: "no upstream response received".into(),
+            };
             let _ = tx
                 .send(Ok(proto::encode_error_end_stream(
                     error.cursor_code(),
@@ -226,7 +427,7 @@ pub async fn drive_local_run(
                 error: Some(error),
                 duration_ms,
                 first_token_ms,
-                cancelled,
+                cancelled: false,
             }
         }
     }
@@ -240,6 +441,9 @@ mod tests {
     #[test]
     fn builds_history_then_current_user_message() {
         let request = agent::AgentRunRequest {
+            conversation_state: None,
+            custom_system_prompt: None,
+            mcp_tools: None,
             action: Some(agent::ConversationAction {
                 action: Some(agent::conversation_action::Action::UserMessageAction(
                     agent::UserMessageAction {
@@ -326,5 +530,57 @@ mod tests {
             chat_completions_url("https://api.example.com/v1/chat/completions"),
             "https://api.example.com/v1/chat/completions"
         );
+    }
+
+    #[test]
+    fn system_prompt_includes_cursor_instructions_rules_and_workspace() {
+        let workspace = std::env::temp_dir();
+        let workspace_str = workspace.to_string_lossy().to_string();
+        let request = agent::AgentRunRequest {
+            conversation_state: None,
+            custom_system_prompt: Some("Always answer in Chinese.".into()),
+            mcp_tools: None,
+            action: Some(agent::ConversationAction {
+                action: Some(agent::conversation_action::Action::UserMessageAction(
+                    agent::UserMessageAction {
+                        user_message: Some(agent::UserMessage {
+                            text: "hi".into(),
+                            message_id: String::new(),
+                        }),
+                        conversation_history: None,
+                        request_context: Some(agent::RequestContext {
+                            rules: vec![agent::CursorRule {
+                                full_path: ".cursor/rules/style.mdc".into(),
+                                content: "Use tabs.".into(),
+                            }],
+                            env: Some(agent::RequestContextEnv {
+                                workspace_paths: vec![workspace_str.clone()],
+                                project_folder: String::new(),
+                                process_working_directory: None,
+                            }),
+                            file_contents: Default::default(),
+                        }),
+                        prepend_user_messages: vec![agent::UserMessage {
+                            text: "prepended context".into(),
+                            message_id: String::new(),
+                        }],
+                    },
+                )),
+            }),
+            model_details: None,
+            requested_model: None,
+            conversation_id: None,
+        };
+        let messages = build_messages(&request);
+        assert_eq!(messages[0].role, "system");
+        let system = messages[0].text_content();
+        assert!(system.contains("read_file"), "{system}");
+        assert!(system.contains("Always answer in Chinese."), "{system}");
+        assert!(system.contains("Use tabs."), "{system}");
+        assert!(system.contains(&workspace_str), "{system}");
+        assert_eq!(messages[1].text_content(), "prepended context");
+        assert_eq!(messages[2].text_content(), "hi");
+        assert!(workspace_root_for(&request).is_some());
+        assert!(!tool_definitions_for(&request).is_empty());
     }
 }

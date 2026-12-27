@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, Zap } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input, fieldClass } from "@/components/ui/input";
@@ -10,31 +8,18 @@ import {
   SettingsSwitchRow,
 } from "@/components/settings/SettingsLayout";
 import {
-  useCursorAccountState,
   useCursorFeatureSettings,
-  useCursorGatewayStatus,
-  useCursorSelfCheck,
-  useForceDisableCursorGateway,
-  useForceRestoreCursorAccount,
   useSaveCursorFeatureSettings,
-  useSetCursorAccountSimulation,
-  useSetCursorGatewayEnabled,
 } from "@/hooks/useCursorGateway";
 import type { CursorFeatureSettings } from "@/lib/api/cursorGateway";
 
 /**
- * 设置 → 应用配置 → Cursor：所有 Cursor 配置作为同一个 SettingsCard 内的行，
- * 版式与 Codex 区块一致（不再拆成多个独立边框卡片）。
+ * 设置 → 应用配置 → Cursor：只保留功能路由配置（TAB / Commit / Molten / 自动更新），
+ * 与 Codex 区块一样放在同一个 SettingsCard 内分行。
+ * 接管开关在 Cursor 供应商页顶部；账号状态由接管自动管理（对齐 CRBYOK），不再在这里配置。
  */
 export function CursorGatewaySettingsRows() {
   const { t } = useTranslation();
-  const statusQuery = useCursorGatewayStatus();
-  const setEnabled = useSetCursorGatewayEnabled();
-  const forceDisable = useForceDisableCursorGateway();
-  const selfCheck = useCursorSelfCheck();
-  const accountQuery = useCursorAccountState();
-  const setSimulation = useSetCursorAccountSimulation();
-  const forceRestore = useForceRestoreCursorAccount();
   const featureQuery = useCursorFeatureSettings();
   const saveFeatures = useSaveCursorFeatureSettings();
   const [draft, setDraft] = useState<CursorFeatureSettings | null>(null);
@@ -42,124 +27,12 @@ export function CursorGatewaySettingsRows() {
     if (featureQuery.data) setDraft(featureQuery.data);
   }, [featureQuery.data]);
 
-  const status = statusQuery.data;
-  const account = accountQuery.data;
-  const takeoverOn = Boolean(
-    status?.proxyRunning && status?.settings === "applied",
-  );
-  const busy =
-    setEnabled.isPending || forceDisable.isPending || statusQuery.isFetching;
-  const lifecycle = status?.lifecycle ?? "not_installed";
   const commit = draft?.commit;
   const dirty =
     !!draft && JSON.stringify(draft) !== JSON.stringify(featureQuery.data);
 
   return (
     <>
-      <SettingsRow
-        label={t("cursorGateway.gateway.title")}
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            {status && (
-              <Badge variant="outline" className="h-6 px-2 text-badge">
-                {t(`cursorGateway.lifecycle.${lifecycle}`)}
-              </Badge>
-            )}
-            {status?.proxyUrl && (
-              <span className="font-mono text-xs">{status.proxyUrl}</span>
-            )}
-            {status?.conflicts && status.conflicts.length > 0 && (
-              <span className="text-warning-text">
-                {t("cursorGateway.gateway.conflicts", {
-                  keys: status.conflicts.join(", "),
-                })}
-              </span>
-            )}
-          </span>
-        }
-        control={
-          <div className="flex items-center gap-2">
-            <Button
-              variant="neutral"
-              size="compact"
-              disabled={selfCheck.isPending}
-              onClick={() => selfCheck.mutate()}
-            >
-              {selfCheck.isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Zap className="h-3.5 w-3.5" />
-              )}
-              {t("cursorGateway.actions.checkStatus")}
-            </Button>
-            {status?.conflicts && status.conflicts.length > 0 && (
-              <Button
-                variant="outline"
-                size="compact"
-                disabled={busy}
-                onClick={() => forceDisable.mutate()}
-              >
-                {t("cursorGateway.actions.forceRestore")}
-              </Button>
-            )}
-            <span onClick={(e) => e.stopPropagation()}>
-              <Button
-                variant="quiet"
-                size="compact"
-                disabled={busy || !status}
-                onClick={() => setEnabled.mutate(!takeoverOn)}
-              >
-                {takeoverOn
-                  ? t("cursorGateway.actions.restoreDirect")
-                  : t("cursorGateway.actions.enable")}
-              </Button>
-            </span>
-          </div>
-        }
-      />
-
-      {account && (
-        <SettingsSwitchRow
-          label={t("cursorGateway.account.title")}
-          description={
-            <div className="space-y-1">
-              <p className="text-xs text-fg-3">
-                {t("cursorGateway.account.description")}
-              </p>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-3">
-                <span>
-                  {account.enabled
-                    ? t("cursorGateway.account.stateEnabled")
-                    : t("cursorGateway.account.stateDisabled")}
-                </span>
-                {account.injected && (
-                  <span>{t("cursorGateway.account.injected")}</span>
-                )}
-                {account.realAccountPresent && (
-                  <span>{t("cursorGateway.account.realAccount")}</span>
-                )}
-                {account.journalPending && (
-                  <>
-                    <span>{t("cursorGateway.account.journalPending")}</span>
-                    <Button
-                      variant="outline"
-                      size="compact"
-                      disabled={forceRestore.isPending}
-                      onClick={() => forceRestore.mutate()}
-                    >
-                      {t("cursorGateway.account.forceRestore")}
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-          }
-          checked={account.enabled}
-          disabled={setSimulation.isPending || accountQuery.isFetching}
-          onCheckedChange={(checked) => setSimulation.mutate(checked)}
-        />
-      )}
-
       {draft && (
         <>
           <SettingsRow

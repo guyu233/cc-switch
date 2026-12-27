@@ -239,6 +239,8 @@ mod tests {
             },
             model,
             messages: Vec::new(),
+            tools: Vec::new(),
+            workspace_root: None,
             api_key: "sk-test".into(),
             client_protocol: "h2".into(),
             conversation_id: Some("conv-1".into()),

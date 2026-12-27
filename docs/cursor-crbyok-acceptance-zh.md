@@ -117,3 +117,32 @@
 1. `handle_commit` 之前把原始 protobuf 字节按可打印字符拼成 prompt，并把 `drive_local_run` 发出的 Cursor 帧当提交信息返回 JSON；现已按原生 `WriteGitCommitMessageRequest/Response` 编解码，且并发消费帧避免通道满死锁。
 2. `handle_local` 之前对任何路径含 checkpoint/mcp 的请求直接返回空 proto 200；现已删除该占位，改为官方透传并正确记录功能分类（真正的本地 checkpoint/MCP 仍未实现）。
 3. `relay_tab` 之前只尝试一个节点、只转发 Content-Type、整包缓冲响应；现已保留请求鉴权头、按 crbyok 失败状态切换节点、流式回传响应体。
+
+## 7. 2026-12-27 第二批补齐（工具循环与账号自动注入）
+
+### 7.1 设置页与账号状态（对照 crbyok `server/src/local_app/{actor.rs,account.rs}`）
+
+- 删除「设置 → 应用配置 → Cursor」里的「本地代理」行与「账号状态（本地模拟）」开关行，只保留 TAB / Commit / Molten / 自动更新 / 保存。
+- 接管开启时由 `takeover.rs::enable()` 自动调用 `account::inject_if_missing`（经 `inject_account_for_takeover`）：`state.vscdb` 的 `cursorAuth/accessToken` 缺失/空白/等于本地 mock token 时注入本地账号；已有真实非空 token 时跳过、不覆盖。同时强制 `account::set_enabled(true)` 打开响应层账号/Ultra 模拟，注入或设置写入失败会回滚。
+- 关闭接管/退出时仍保留 CCS 自己的 journal 还原与 `set_enabled(false)`（crbyok 上游不还原，CCS 不照搬该缺口）。隔离测试模式（无 `state_db_override`）跳过真实目录注入。
+
+### 7.2 Cursor 提示词/上下文编译（部分对齐）
+
+- `proto.rs` 扩展 `AgentRunRequest { conversation_state=1, mcp_tools=4, custom_system_prompt=8 }`、`UserMessageAction { request_context=2, prepend_user_messages=4 }`、`RequestContext { rules=2, env=4, file_contents=20 }`、`RequestContextEnv { workspace_paths=2, project_folder=11, process_working_directory=21 }`、`CursorRule`、`McpTools/McpToolDefinition`。
+- `run.rs` 组装 system 提示词时纳入 `custom_system_prompt`、项目 `rules`（截断预算 24k 字符）、工作区根目录提示，并按序插入 `prepend_user_messages`。
+- 未照搬 crbyok 的嵌入 prompt 资产与完整模式（agent/ask/plan/debug/multitask/subagent/compaction）；`file_contents`、MCP instructions/agent skills 尚未注入，工具策略仍为 CCS 自写简洁版本。许可证与 prompt 资产来源需另行确认。
+
+### 7.3 工具调用与本地工具循环
+
+- `adapters.rs`：
+  - `AdapterRequest` 增加 `tools: &[ToolDefinition]`；四协议请求体均映射工具定义（OpenAI Chat `tools/tool_choice`、Responses `tools`、Anthropic `input_schema/tool_use/tool_result` 且合并连续 tool_result 到同一 user 消息、Gemini `functionDeclarations/functionCall/functionResponse`），并支持 assistant `tool_calls` 与 `role=tool` 历史回灌。
+  - 四个 SSE 解析器分别累计流式工具调用并导出 `ToolCall`（Chat/Responses/Anthropic 增量拼接 JSON 参数，Gemini `functionCall`）。
+  - 新增 `stream_tool_turn()`：边把文本/思考帧实时写给 Cursor，边收集完整文本、`tool_calls` 与用量。
+- 新建 `tools.rs`：`read_file`、`write_file`、`edit_file`、`list_dir`、`grep` 五个工作区内文件工具；路径限定在工作区根目录内并解析符号链接防逃逸；嵌套新目录的写入会先校验最近存在祖先再创建。**不暴露 shell `run_command`**，避免无审批命令执行。
+- `run.rs::drive_local_run` 改为最多 8 轮工具循环：上游返回 `tool_calls` → 在 Cursor 请求提供的工作区根目录内本地执行 → `ChatMessage::tool_result` 回灌 → 再次请求上游；无工作区根目录时不暴露工具；合并多轮用量后发 `thinking_completed/turn_ended/end_stream`。超过轮数或以工具请求收尾时报错结束帧，不假报成功。
+- 局限（未实现，不能算完整对齐 CRBYOK）：没有向 Cursor 客户端发送原生 `ToolCallStarted/Completed` 工具卡片/审批帧；没有 MCP 工具执行、checkpoint/压缩恢复、shell/终端工具、编辑冲突 diff 审批；Free 账号双窗口真机与真实 Cursor Agent 工具链端到端尚未验证。
+
+### 7.4 本轮验证
+
+- 后端：`cargo test --lib cursor_gateway -- --test-threads=8` → **87 passed / 0 failed / 1 ignored**（新增工具执行、四协议工具请求/解析、提示词编译相关单测）。
+- 前端：`pnpm typecheck` 通过；`vitest` Cursor 三组组件测试 **12 passed**（CursorProviderForm 3、CursorGatewayPage 7、CursorTakeoverBar 2）。

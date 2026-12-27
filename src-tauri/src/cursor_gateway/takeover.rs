@@ -206,9 +206,11 @@ impl CursorGateway {
         Ok(state)
     }
 
-    /// 注入账号状态（仅在开关开启时由调用方触发）。返回值只记结果，不记 token。
-    fn inject_account_if_enabled(&self) -> Result<Option<super::account::InjectOutcome>, AppError> {
-        if !super::account::is_enabled(&self.data_dir) {
+    /// 接管启动时的自动账号状态：对齐 CRBYOK `apply_cursor_configuration` 的行为，
+    /// 接管开启就尝试注入本地账号（真实账号/已有非本地 token 时跳过，逐字节不碰）；
+    /// 隔离模式下未指定状态库则跳过，绝不解析真实用户目录。
+    fn inject_account_for_takeover(&self) -> Result<Option<super::account::InjectOutcome>, AppError> {
+        if self.settings_override.is_some() && self.state_db_override.is_none() {
             return Ok(None);
         }
         let target = self.account_target()?;
@@ -219,6 +221,14 @@ impl CursorGateway {
             Some(format!("outcome={}", outcome.as_str())),
         );
         Ok(Some(outcome))
+    }
+
+    /// 注入账号状态（手动开关仍保留用于兼容旧命令；接管开启时自动调用）。
+    fn inject_account_if_enabled(&self) -> Result<Option<super::account::InjectOutcome>, AppError> {
+        if !super::account::is_enabled(&self.data_dir) {
+            return Ok(None);
+        }
+        self.inject_account_for_takeover()
     }
 
     fn restore_account(&self, force: bool) -> Result<super::account::RestoreReport, AppError> {
@@ -501,10 +511,14 @@ impl CursorGateway {
             .as_ref()
             .map(|active| active.proxy.url.clone())
             .unwrap_or_default();
-        // Q11(B)：写入代理设置前做一次条件注入（真实登录态跳过，逐字节不碰）。
-        let account_injected = match self.inject_account_if_enabled() {
+        // 对齐 CRBYOK：接管开启即自动管理账号状态，不再依赖设置页手动开关。
+        // 真实登录态在 inject_at 内条件跳过；状态库不可用的隔离模式直接跳过。
+        let previous_account_enabled = super::account::is_enabled(&self.data_dir);
+        super::account::set_enabled(&self.data_dir, true)?;
+        let account_injected = match self.inject_account_for_takeover() {
             Ok(outcome) => outcome.is_some(),
             Err(error) => {
+                let _ = super::account::set_enabled(&self.data_dir, previous_account_enabled);
                 if needs_start {
                     if let Some(active) = runtime.take() {
                         active.shutdown().await;
@@ -522,6 +536,7 @@ impl CursorGateway {
                     );
                 }
             }
+            let _ = super::account::set_enabled(&self.data_dir, previous_account_enabled);
             // 设置没能写入：只回收本次刚启动的运行时；已在运行的保持原样。
             if needs_start {
                 if let Some(active) = runtime.take() {
@@ -632,6 +647,7 @@ impl CursorGateway {
         if let Some(active) = runtime.take() {
             active.shutdown().await;
         }
+        let _ = super::account::set_enabled(&self.data_dir, false);
         drop(runtime);
         self.write_marker();
         self.record_restore("ok", Some(report));
@@ -683,8 +699,11 @@ impl CursorGateway {
                     "ok",
                     Some(format!("restored_keys={}", report.restored_keys.len())),
                 );
+                let _ = super::account::set_enabled(&self.data_dir, false);
             }
-            Ok(_) => {}
+            Ok(_) => {
+                let _ = super::account::set_enabled(&self.data_dir, false);
+            }
             Err(error) => {
                 log::warn!("[CursorAccount] 退出时还原账号状态失败: {error}");
                 self.record_event("account_restore", "error", Some(error.to_string()));

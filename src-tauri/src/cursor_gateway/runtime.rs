@@ -540,6 +540,8 @@ async fn handle_commit(state: &AppState, request: Request<Body>, window: String)
         &model,
         &api_key,
         &messages,
+        &[],
+        None,
         tx,
     )
     .await;

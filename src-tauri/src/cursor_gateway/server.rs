@@ -147,6 +147,9 @@ pub struct LocalRun {
     pub provider: ProviderConfig,
     pub model: ModelConfig,
     pub messages: Vec<ChatMessage>,
+    /// 本地工具定义与工作区根目录（接管 Agent 时用于工具循环）。
+    pub tools: Vec<super::tools::ToolDefinition>,
+    pub workspace_root: Option<std::path::PathBuf>,
     pub api_key: String,
     pub client_protocol: String,
     pub conversation_id: Option<String>,
@@ -756,6 +759,8 @@ fn route_bidi(
                 provider: provider.clone(),
                 model: model.clone(),
                 messages: run::build_messages(&run),
+                tools: run::tool_definitions_for(&run),
+                workspace_root: run::workspace_root_for(&run),
                 api_key,
                 client_protocol: client_protocol.to_string(),
                 conversation_id: run.conversation_id.clone(),
@@ -851,8 +856,17 @@ fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Re
     let network_preference = state.network_preference();
     tokio::spawn(async move {
         let report =
-            run::drive_local_run(&http, &run.provider, &run.model, &run.api_key, &run.messages, tx)
-                .await;
+            run::drive_local_run(
+                &http,
+                &run.provider,
+                &run.model,
+                &run.api_key,
+                &run.messages,
+                &run.tools,
+                run.workspace_root.as_deref(),
+                tx,
+            )
+            .await;
         let outcome = report.outcome.as_ref();
         let result = if report.cancelled {
             "cancelled"
@@ -1301,6 +1315,9 @@ mod tests {
         let base = format!("http://{backend_addr}");
 
         let run_request = agent::AgentRunRequest {
+            conversation_state: None,
+            custom_system_prompt: None,
+            mcp_tools: None,
             action: Some(agent::ConversationAction {
                 action: Some(agent::conversation_action::Action::UserMessageAction(
                     agent::UserMessageAction {
@@ -1309,6 +1326,8 @@ mod tests {
                             message_id: String::new(),
                         }),
                         conversation_history: None,
+                        request_context: None,
+                        prepend_user_messages: Vec::new(),
                     },
                 )),
             }),

@@ -745,6 +745,7 @@ pub async fn cursor_catalog_test_model(
         upstream_model: &model.upstream_model,
         messages: &messages,
         options: &options,
+        tools: &[],
     };
     let started = Instant::now();
     let outcome = adapters::test_request(&http, &adapter_request).await;

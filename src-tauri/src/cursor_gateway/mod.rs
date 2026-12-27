@@ -24,6 +24,7 @@ pub mod run;
 pub mod server;
 pub mod settings;
 pub mod takeover;
+pub mod tools;
 pub mod usage;
 
 /// 接管层只解密这个域名及其子域的 TLS 流量，其余目标一律原样隧道转发。

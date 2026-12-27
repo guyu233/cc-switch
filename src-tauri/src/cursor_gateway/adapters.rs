@@ -10,6 +10,7 @@
 //! 测试请求与真实请求共用同一适配器，但由调用方以不同 `request_source` 区分、测试请求
 //! 不进入生产用量表。
 
+use std::collections::BTreeMap;
 use std::pin::Pin;
 
 use bytes::Bytes;
@@ -20,6 +21,7 @@ use tokio::sync::mpsc;
 use super::config::{ModelCapabilities, ModelConfig, Protocol};
 use super::diagnostics::redact_detail;
 use super::proto::{self, agent};
+pub use super::tools::{ToolCall, ToolDefinition};
 use crate::error::AppError;
 
 pub type FrameSender = mpsc::Sender<Result<Bytes, std::io::Error>>;
@@ -30,11 +32,14 @@ pub enum MessagePart {
     Image { media_type: String, data: String },
 }
 
-/// 规范化聊天消息：文本 + 可选图片（base64）。
+/// 规范化聊天消息：文本 + 可选图片（base64）+ 工具调用/工具结果。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatMessage {
     pub role: &'static str,
     pub parts: Vec<MessagePart>,
+    pub tool_calls: Vec<ToolCall>,
+    pub tool_call_id: Option<String>,
+    pub tool_name: Option<String>,
 }
 
 impl ChatMessage {
@@ -42,6 +47,51 @@ impl ChatMessage {
         Self {
             role,
             parts: vec![MessagePart::Text(content.into())],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            tool_name: None,
+        }
+    }
+
+    pub fn user_with_parts(parts: Vec<MessagePart>) -> Self {
+        Self {
+            role: "user",
+            parts,
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            tool_name: None,
+        }
+    }
+
+    /// assistant 消息携带本轮上游返回的 tool_calls（可同时带文本）。
+    pub fn assistant_with_tools(content: impl Into<String>, tool_calls: Vec<ToolCall>) -> Self {
+        let content = content.into();
+        let parts = if content.is_empty() {
+            Vec::new()
+        } else {
+            vec![MessagePart::Text(content)]
+        };
+        Self {
+            role: "assistant",
+            parts,
+            tool_calls,
+            tool_call_id: None,
+            tool_name: None,
+        }
+    }
+
+    pub fn tool_result(
+        call_id: impl Into<String>,
+        name: impl Into<String>,
+        content: impl Into<String>,
+        _is_error: bool,
+    ) -> Self {
+        Self {
+            role: "tool",
+            parts: vec![MessagePart::Text(content.into())],
+            tool_calls: Vec::new(),
+            tool_call_id: Some(call_id.into()),
+            tool_name: Some(name.into()),
         }
     }
 
@@ -117,6 +167,7 @@ pub struct AdapterRequest<'a> {
     pub upstream_model: &'a str,
     pub messages: &'a [ChatMessage],
     pub options: &'a ModelOptions,
+    pub tools: &'a [ToolDefinition],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -217,6 +268,9 @@ impl AdapterError {
 pub trait SseFeed {
     fn feed(&mut self, data: &str) -> FeedOutcome;
     fn outcome(&self) -> UsageOutcome;
+    fn take_tool_calls(&mut self) -> Vec<ToolCall> {
+        Vec::new()
+    }
     fn is_done(&self) -> bool {
         false
     }
@@ -363,17 +417,62 @@ fn openai_content(message: &ChatMessage) -> Value {
     Value::Array(parts)
 }
 
+fn openai_chat_messages(request: &AdapterRequest<'_>) -> Vec<Value> {
+    request
+        .messages
+        .iter()
+        .map(|message| {
+            if message.role == "tool" {
+                return json!({
+                    "role": "tool",
+                    "tool_call_id": message.tool_call_id.clone().unwrap_or_default(),
+                    "content": message.text_content(),
+                });
+            }
+            if message.role == "assistant" && !message.tool_calls.is_empty() {
+                let text = message.text_content();
+                let content = if text.is_empty() { Value::Null } else { Value::String(text) };
+                return json!({
+                    "role": "assistant",
+                    "content": content,
+                    "tool_calls": message
+                        .tool_calls
+                        .iter()
+                        .map(|call| json!({
+                            "id": call.id,
+                            "type": "function",
+                            "function": { "name": call.name, "arguments": call.arguments },
+                        }))
+                        .collect::<Vec<_>>(),
+                });
+            }
+            json!({ "role": message.role, "content": openai_content(message) })
+        })
+        .collect()
+}
+
 fn openai_chat_body(request: &AdapterRequest<'_>) -> Value {
     let mut body = json!({
         "model": request.upstream_model,
-        "messages": request
-            .messages
-            .iter()
-            .map(|message| json!({ "role": message.role, "content": openai_content(message) }))
-            .collect::<Vec<_>>(),
+        "messages": openai_chat_messages(request),
         "stream": true,
         "stream_options": { "include_usage": true },
     });
+    if !request.tools.is_empty() {
+        body["tools"] = json!(request
+            .tools
+            .iter()
+            .map(|tool| json!({
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.parameters,
+                }
+            }))
+            .collect::<Vec<_>>());
+        body["tool_choice"] = json!("auto");
+    }
     if let Some(max) = request.options.max_output_tokens {
         body["max_tokens"] = json!(max);
     }
@@ -406,19 +505,62 @@ fn openai_responses_content(message: &ChatMessage) -> Vec<Value> {
     parts
 }
 
+fn openai_responses_input(request: &AdapterRequest<'_>) -> Vec<Value> {
+    let mut items = Vec::new();
+    for message in request.messages {
+        if message.role == "tool" {
+            items.push(json!({
+                "type": "function_call_output",
+                "call_id": message.tool_call_id.clone().unwrap_or_default(),
+                "output": message.text_content(),
+            }));
+            continue;
+        }
+        if message.role == "assistant" && !message.tool_calls.is_empty() {
+            let text = message.text_content();
+            if !text.is_empty() {
+                items.push(json!({
+                    "role": "assistant",
+                    "content": [{ "type": "output_text", "text": text }],
+                }));
+            }
+            for call in &message.tool_calls {
+                items.push(json!({
+                    "type": "function_call",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "arguments": call.arguments,
+                }));
+            }
+            continue;
+        }
+        items.push(json!({
+            "role": message.role,
+            "content": openai_responses_content(message),
+        }));
+    }
+    items
+}
+
 fn openai_responses_body(request: &AdapterRequest<'_>) -> Value {
     let mut body = json!({
         "model": request.upstream_model,
-        "input": request
-            .messages
-            .iter()
-            .map(|message| json!({
-                "role": message.role,
-                "content": openai_responses_content(message),
-            }))
-            .collect::<Vec<_>>(),
+        "input": openai_responses_input(request),
         "stream": true,
     });
+    if !request.tools.is_empty() {
+        body["tools"] = json!(request
+            .tools
+            .iter()
+            .map(|tool| json!({
+                "type": "function",
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.parameters,
+            }))
+            .collect::<Vec<_>>());
+        body["tool_choice"] = json!("auto");
+    }
     if let Some(max) = request.options.max_output_tokens {
         body["max_output_tokens"] = json!(max);
     }
@@ -452,22 +594,43 @@ fn anthropic_body(request: &AdapterRequest<'_>) -> Value {
         .map(|m| m.text_content())
         .filter(|text| !text.is_empty())
         .collect();
-    let messages: Vec<Value> = request
-        .messages
-        .iter()
-        .filter(|m| m.role != "system")
-        .map(|message| {
-            let role = if message.role == "assistant" {
-                "assistant"
-            } else {
-                "user"
-            };
-            json!({
-                "role": role,
-                "content": message.parts.iter().map(anthropic_block).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
+    let mut messages: Vec<Value> = Vec::new();
+    for message in request.messages.iter().filter(|m| m.role != "system") {
+        if message.role == "tool" {
+            let block = json!({
+                "type": "tool_result",
+                "tool_use_id": message.tool_call_id.clone().unwrap_or_default(),
+                "content": message.text_content(),
+            });
+            // 连续的工具结果必须并到同一个 user 消息里，Anthropic 要求 user/assistant 交替。
+            if let Some(last) = messages.last_mut().filter(|m| m["role"] == "user") {
+                if let Some(blocks) = last["content"].as_array_mut() {
+                    blocks.push(block);
+                    continue;
+                }
+            }
+            messages.push(json!({ "role": "user", "content": [block] }));
+            continue;
+        }
+        let role = if message.role == "assistant" { "assistant" } else { "user" };
+        let mut blocks: Vec<Value> = message.parts.iter().map(anthropic_block).collect();
+        for call in &message.tool_calls {
+            let input: Value = serde_json::from_str(call.arguments.trim()).unwrap_or_else(|_| json!({}));
+            blocks.push(json!({
+                "type": "tool_use",
+                "id": call.id,
+                "name": call.name,
+                "input": input,
+            }));
+        }
+        if let Some(last) = messages.last_mut().filter(|m| m["role"] == role) {
+            if let Some(existing) = last["content"].as_array_mut() {
+                existing.extend(blocks);
+                continue;
+            }
+        }
+        messages.push(json!({ "role": role, "content": blocks }));
+    }
     let mut max_tokens = request.options.max_output_tokens.unwrap_or(8192);
     let mut body = json!({
         "model": request.upstream_model,
@@ -475,6 +638,18 @@ fn anthropic_body(request: &AdapterRequest<'_>) -> Value {
         "messages": messages,
         "stream": true,
     });
+    if !request.tools.is_empty() {
+        body["tools"] = json!(request
+            .tools
+            .iter()
+            .map(|tool| json!({
+                "name": tool.name,
+                "description": tool.description,
+                "input_schema": tool.parameters,
+            }))
+            .collect::<Vec<_>>());
+        body["tool_choice"] = json!({ "type": "auto" });
+    }
     if !system.is_empty() {
         body["system"] = json!(system.join("\n\n"));
     }
@@ -499,27 +674,62 @@ fn gemini_body(request: &AdapterRequest<'_>) -> Value {
         .map(|m| m.text_content())
         .filter(|text| !text.is_empty())
         .collect();
-    let contents: Vec<Value> = request
-        .messages
-        .iter()
-        .filter(|m| m.role != "system")
-        .map(|message| {
-            let role = if message.role == "assistant" { "model" } else { "user" };
-            let parts: Vec<Value> = message
-                .parts
-                .iter()
-                .map(|part| match part {
-                    MessagePart::Text(text) => json!({ "text": text }),
-                    MessagePart::Image { media_type, data } => {
-                        let (mime, payload) = split_data_url(data, media_type);
-                        json!({ "inline_data": { "mime_type": mime, "data": payload } })
-                    }
-                })
-                .collect();
-            json!({ "role": role, "parts": parts })
-        })
-        .collect();
+    let mut contents: Vec<Value> = Vec::new();
+    for message in request.messages.iter().filter(|m| m.role != "system") {
+        if message.role == "tool" {
+            let response = json!({
+                "functionResponse": {
+                    "name": message.tool_name.clone().unwrap_or_default(),
+                    "response": { "content": message.text_content() },
+                }
+            });
+            if let Some(last) = contents.last_mut().filter(|c| c["role"] == "user") {
+                if let Some(parts) = last["parts"].as_array_mut() {
+                    parts.push(response);
+                    continue;
+                }
+            }
+            contents.push(json!({ "role": "user", "parts": [response] }));
+            continue;
+        }
+        let role = if message.role == "assistant" { "model" } else { "user" };
+        let mut parts: Vec<Value> = message
+            .parts
+            .iter()
+            .map(|part| match part {
+                MessagePart::Text(text) => json!({ "text": text }),
+                MessagePart::Image { media_type, data } => {
+                    let (mime, payload) = split_data_url(data, media_type);
+                    json!({ "inline_data": { "mime_type": mime, "data": payload } })
+                }
+            })
+            .collect();
+        for call in &message.tool_calls {
+            let args: Value = serde_json::from_str(call.arguments.trim()).unwrap_or_else(|_| json!({}));
+            parts.push(json!({ "functionCall": { "name": call.name, "args": args } }));
+        }
+        if let Some(last) = contents.last_mut().filter(|c| c["role"] == role) {
+            if let Some(existing) = last["parts"].as_array_mut() {
+                existing.extend(parts);
+                continue;
+            }
+        }
+        contents.push(json!({ "role": role, "parts": parts }));
+    }
     let mut body = json!({ "contents": contents });
+    if !request.tools.is_empty() {
+        body["tools"] = json!([{
+            "functionDeclarations": request
+                .tools
+                .iter()
+                .map(|tool| json!({
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.parameters,
+                }))
+                .collect::<Vec<_>>()
+        }]);
+    }
     if !system.is_empty() {
         body["systemInstruction"] = json!({ "parts": [{ "text": system.join("\n\n") }] });
     }
@@ -545,6 +755,7 @@ pub struct OpenAiChatParser {
     pub usage: UsageOutcome,
     done: bool,
     saw_usage_only_chunk: bool,
+    tool_calls: BTreeMap<u64, ToolCall>,
 }
 
 impl OpenAiChatParser {
@@ -621,6 +832,30 @@ impl SseFeed for OpenAiChatParser {
         if let Some(content) = delta.get("content").and_then(Value::as_str) {
             out = out.text(content);
         }
+        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+            for (position, call) in calls.iter().enumerate() {
+                let index = call
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(position as u64);
+                let entry = self.tool_calls.entry(index).or_default();
+                if let Some(id) = call.get("id").and_then(Value::as_str) {
+                    if !id.is_empty() {
+                        entry.id = id.to_string();
+                    }
+                }
+                if let Some(name) = call.pointer("/function/name").and_then(Value::as_str) {
+                    if !name.is_empty() && entry.name.is_empty() {
+                        entry.name = name.to_string();
+                    }
+                }
+                if let Some(arguments) =
+                    call.pointer("/function/arguments").and_then(Value::as_str)
+                {
+                    entry.arguments.push_str(arguments);
+                }
+            }
+        }
         out
     }
 
@@ -628,18 +863,68 @@ impl SseFeed for OpenAiChatParser {
         self.usage.clone()
     }
 
+    fn take_tool_calls(&mut self) -> Vec<ToolCall> {
+        let calls = std::mem::take(&mut self.tool_calls)
+            .into_values()
+            .filter(|call| !call.name.is_empty())
+            .map(|mut call| {
+                if call.id.is_empty() {
+                    call.id = format!("call_{}", uuid_like());
+                }
+                call
+            })
+            .collect();
+        calls
+    }
+
     fn is_done(&self) -> bool {
         self.done || self.saw_usage_only_chunk
     }
+}
+
+fn uuid_like() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
 }
 
 #[derive(Default)]
 pub struct OpenAiResponsesParser {
     pub usage: UsageOutcome,
     done: bool,
+    tool_calls: BTreeMap<u64, ToolCall>,
 }
 
 impl OpenAiResponsesParser {
+    fn upsert_response_function_call(&mut self, value: &Value) {
+        let Some(item) = value.get("item") else {
+            return;
+        };
+        if item.get("type").and_then(Value::as_str) != Some("function_call") {
+            return;
+        }
+        let index = value
+            .get("output_index")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let entry = self.tool_calls.entry(index).or_default();
+        if let Some(call_id) = item.get("call_id").and_then(Value::as_str) {
+            entry.id = call_id.to_string();
+        } else if let Some(id) = item.get("id").and_then(Value::as_str) {
+            entry.id = id.to_string();
+        }
+        if let Some(name) = item.get("name").and_then(Value::as_str) {
+            entry.name = name.to_string();
+        }
+        if let Some(arguments) = item.get("arguments").and_then(Value::as_str) {
+            if !arguments.is_empty() {
+                entry.arguments = arguments.to_string();
+            }
+        }
+    }
+
     fn apply_usage(usage: &Value, outcome: &mut UsageOutcome) {
         if let Some(input) = usage.get("input_tokens").and_then(Value::as_i64) {
             outcome.input_tokens = Some(input);
@@ -673,6 +958,30 @@ impl SseFeed for OpenAiResponsesParser {
             .and_then(Value::as_str)
             .unwrap_or_default();
         match event_type {
+            "response.output_item.added" => {
+                self.upsert_response_function_call(&value);
+            }
+            "response.function_call_arguments.delta" => {
+                let index = value
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let entry = self.tool_calls.entry(index).or_default();
+                if let Some(call_id) = value.get("call_id").and_then(Value::as_str) {
+                    entry.id = call_id.to_string();
+                }
+                if let Some(item_id) = value.get("item_id").and_then(Value::as_str) {
+                    if entry.id.is_empty() {
+                        entry.id = item_id.to_string();
+                    }
+                }
+                if let Some(delta) = value.get("delta").and_then(Value::as_str) {
+                    entry.arguments.push_str(delta);
+                }
+            }
+            "response.output_item.done" => {
+                self.upsert_response_function_call(&value);
+            }
             "response.output_text.delta" => {
                 if let Some(delta) = value.get("delta").and_then(Value::as_str) {
                     out = out.text(delta);
@@ -687,6 +996,28 @@ impl SseFeed for OpenAiResponsesParser {
             }
             "response.completed" | "response.incomplete" => {
                 if let Some(response) = value.get("response") {
+                    if let Some(output) = response.get("output").and_then(Value::as_array) {
+                        for (index, item) in output.iter().enumerate() {
+                            if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                                let entry = self.tool_calls.entry(index as u64).or_default();
+                                if let Some(call_id) = item.get("call_id").and_then(Value::as_str) {
+                                    entry.id = call_id.to_string();
+                                } else if let Some(id) = item.get("id").and_then(Value::as_str) {
+                                    entry.id = id.to_string();
+                                }
+                                if let Some(name) = item.get("name").and_then(Value::as_str) {
+                                    entry.name = name.to_string();
+                                }
+                                if let Some(arguments) =
+                                    item.get("arguments").and_then(Value::as_str)
+                                {
+                                    if !arguments.is_empty() {
+                                        entry.arguments = arguments.to_string();
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if let Some(usage) = response.get("usage") {
                         Self::apply_usage(usage, &mut self.usage);
                     }
@@ -727,6 +1058,19 @@ impl SseFeed for OpenAiResponsesParser {
         self.usage.clone()
     }
 
+    fn take_tool_calls(&mut self) -> Vec<ToolCall> {
+        std::mem::take(&mut self.tool_calls)
+            .into_values()
+            .filter(|call| !call.name.is_empty())
+            .map(|mut call| {
+                if call.id.is_empty() {
+                    call.id = format!("call_{}", uuid_like());
+                }
+                call
+            })
+            .collect()
+    }
+
     fn is_done(&self) -> bool {
         self.done
     }
@@ -739,6 +1083,7 @@ pub struct AnthropicMessagesParser {
     cache_read: Option<i64>,
     cache_creation: Option<i64>,
     done: bool,
+    tool_calls: BTreeMap<u64, ToolCall>,
 }
 
 impl AnthropicMessagesParser {
@@ -780,6 +1125,25 @@ impl SseFeed for AnthropicMessagesParser {
                     self.finalize_input();
                 }
             }
+            "content_block_start" => {
+                let index = value.get("index").and_then(Value::as_u64).unwrap_or(0);
+                if let Some(block) = value.get("content_block") {
+                    if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+                        let entry = self.tool_calls.entry(index).or_default();
+                        if let Some(id) = block.get("id").and_then(Value::as_str) {
+                            entry.id = id.to_string();
+                        }
+                        if let Some(name) = block.get("name").and_then(Value::as_str) {
+                            entry.name = name.to_string();
+                        }
+                        if let Some(input) = block.get("input") {
+                            if input.as_object().is_some_and(|map| !map.is_empty()) {
+                                entry.arguments = input.to_string();
+                            }
+                        }
+                    }
+                }
+            }
             "content_block_delta" => {
                 let delta = value.get("delta");
                 let delta_type = delta
@@ -787,6 +1151,18 @@ impl SseFeed for AnthropicMessagesParser {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 match delta_type {
+                    "input_json_delta" => {
+                        let index = value.get("index").and_then(Value::as_u64).unwrap_or(0);
+                        if let Some(partial) =
+                            delta.and_then(|d| d.get("partial_json")).and_then(Value::as_str)
+                        {
+                            self.tool_calls
+                                .entry(index)
+                                .or_default()
+                                .arguments
+                                .push_str(partial);
+                        }
+                    }
                     "text_delta" => {
                         if let Some(text) = delta.and_then(|d| d.get("text")).and_then(Value::as_str)
                         {
@@ -857,6 +1233,19 @@ impl SseFeed for AnthropicMessagesParser {
         usage
     }
 
+    fn take_tool_calls(&mut self) -> Vec<ToolCall> {
+        std::mem::take(&mut self.tool_calls)
+            .into_values()
+            .filter(|call| !call.name.is_empty())
+            .map(|mut call| {
+                if call.id.is_empty() {
+                    call.id = format!("call_{}", uuid_like());
+                }
+                call
+            })
+            .collect()
+    }
+
     fn is_done(&self) -> bool {
         self.done
     }
@@ -866,6 +1255,7 @@ impl SseFeed for AnthropicMessagesParser {
 pub struct GeminiParser {
     pub usage: UsageOutcome,
     done: bool,
+    tool_calls: Vec<ToolCall>,
 }
 
 impl SseFeed for GeminiParser {
@@ -900,6 +1290,24 @@ impl SseFeed for GeminiParser {
                     .and_then(Value::as_array)
                 {
                     for part in parts {
+                        if let Some(function_call) = part.get("functionCall") {
+                            let name = function_call
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            if !name.is_empty() {
+                                let args = function_call
+                                    .get("args")
+                                    .cloned()
+                                    .unwrap_or_else(|| json!({}));
+                                self.tool_calls.push(ToolCall {
+                                    id: format!("call_{}_{}", uuid_like(), self.tool_calls.len()),
+                                    name: name.to_string(),
+                                    arguments: args.to_string(),
+                                });
+                            }
+                            continue;
+                        }
                         let text = part.get("text").and_then(Value::as_str).unwrap_or_default();
                         if text.is_empty() {
                             continue;
@@ -944,6 +1352,10 @@ impl SseFeed for GeminiParser {
         self.usage.clone()
     }
 
+    fn take_tool_calls(&mut self) -> Vec<ToolCall> {
+        std::mem::take(&mut self.tool_calls)
+    }
+
     fn is_done(&self) -> bool {
         self.done
     }
@@ -959,11 +1371,27 @@ async fn send_frame(tx: &FrameSender, message: &agent::AgentServerMessage) -> Re
 
 /// 解析 `text/event-stream`（或整包 JSON）响应并逐帧写回 `tx`。
 /// `tx.closed()` 触发取消：立即中止读取上游流并返回 `cancelled`。
-async fn pump_response(
+#[derive(Debug, Default, Clone)]
+pub struct ToolTurn {
+    pub text: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub outcome: UsageOutcome,
+}
+
+fn frame_text(message: &agent::AgentServerMessage) -> Option<&str> {
+    let agent::agent_server_message::Message::InteractionUpdate(update) = message.message.as_ref()?;
+    match update.message.as_ref()? {
+        agent::interaction_update::Message::TextDelta(delta) => Some(delta.text.as_str()),
+        _ => None,
+    }
+}
+
+async fn pump_response_collect(
     response: reqwest::Response,
     tx: &FrameSender,
     mut parser: Box<dyn SseFeed + Send>,
-) -> Result<UsageOutcome, AdapterError> {
+) -> Result<ToolTurn, AdapterError> {
+    let mut text = String::new();
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -972,18 +1400,27 @@ async fn pump_response(
         .to_ascii_lowercase();
     if !content_type.contains("text/event-stream") {
         // 非流式响应（有些兼容网关会整包返回 JSON）：读完整体交给同一个解析器。
-        let text = tokio::select! {
+        let body_text = tokio::select! {
             _ = tx.closed() => return Err(AdapterError::cancelled()),
             body = response.text() => body.map_err(|error| AdapterError::network(error.to_string()))?,
         };
-        let feed = parser.feed(text.trim());
+        let feed = parser.feed(body_text.trim());
         for frame in feed.frames {
+            if let Some(delta) = frame_text(&frame) {
+                text.push_str(delta);
+            }
             send_frame(tx, &frame).await?;
         }
         if let Some(error) = feed.error {
             return Err(error);
         }
-        return Ok(parser.outcome());
+        let outcome = parser.outcome();
+        let tool_calls = parser.take_tool_calls();
+        return Ok(ToolTurn {
+            text,
+            tool_calls,
+            outcome,
+        });
     }
 
     let mut buffer: Vec<u8> = Vec::new();
@@ -1009,13 +1446,22 @@ async fn pump_response(
             }
             let feed = parser.feed(data);
             for frame in feed.frames {
+                if let Some(delta) = frame_text(&frame) {
+                    text.push_str(delta);
+                }
                 send_frame(tx, &frame).await?;
             }
             if let Some(error) = feed.error {
                 return Err(error);
             }
             if parser.is_done() {
-                return Ok(parser.outcome());
+                let outcome = parser.outcome();
+                let tool_calls = parser.take_tool_calls();
+                return Ok(ToolTurn {
+                    text,
+                    tool_calls,
+                    outcome,
+                });
             }
         }
     }
@@ -1026,6 +1472,9 @@ async fn pump_response(
         if !data.is_empty() {
             let feed = parser.feed(data);
             for frame in feed.frames {
+                if let Some(delta) = frame_text(&frame) {
+                    text.push_str(delta);
+                }
                 send_frame(tx, &frame).await?;
             }
             if let Some(error) = feed.error {
@@ -1033,7 +1482,51 @@ async fn pump_response(
             }
         }
     }
-    Ok(parser.outcome())
+    let outcome = parser.outcome();
+    let tool_calls = parser.take_tool_calls();
+    Ok(ToolTurn {
+        text,
+        tool_calls,
+        outcome,
+    })
+}
+
+fn parser_for(request: &AdapterRequest<'_>) -> Box<dyn SseFeed + Send> {
+    match request.protocol {
+        Protocol::OpenAiChat => Box::new(OpenAiChatParser::default()),
+        Protocol::OpenAiResponses => Box::new(OpenAiResponsesParser::default()),
+        Protocol::AnthropicMessages => Box::new(AnthropicMessagesParser::default()),
+        Protocol::GeminiNative => Box::new(GeminiParser::default()),
+    }
+}
+
+/// 带工具的一轮流式调用：文本/思考仍实时写回 Cursor 帧，同时收集完整文本与 tool_calls。
+pub async fn stream_tool_turn(
+    http: &reqwest::Client,
+    request: &AdapterRequest<'_>,
+    tx: &FrameSender,
+) -> Result<ToolTurn, AdapterError> {
+    let body = build_request_body(request)?;
+    let response = tokio::select! {
+        _ = tx.closed() => return Err(AdapterError::cancelled()),
+        response = send_request(http, request, &body).send() => {
+            response.map_err(|error| AdapterError::network(format!("provider request failed: {error}")))?
+        }
+    };
+    let status = response.status();
+    let upstream_protocol = protocol_label(response.version()).to_string();
+    let http_status = Some(status.as_u16());
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        let mut error = AdapterError::from_status(status.as_u16(), &text);
+        error.status = Some(status.as_u16());
+        return Err(error);
+    }
+    let parser = parser_for(request);
+    let mut turn = pump_response_collect(response, tx, parser).await?;
+    turn.outcome.upstream_protocol = Some(upstream_protocol);
+    turn.outcome.http_status = http_status;
+    Ok(turn)
 }
 
 fn protocol_label(version: reqwest::Version) -> &'static str {
@@ -1093,13 +1586,8 @@ pub async fn stream(
         error.status = Some(status.as_u16());
         return Err(error);
     }
-    let parser: Box<dyn SseFeed + Send> = match request.protocol {
-        Protocol::OpenAiChat => Box::new(OpenAiChatParser::default()),
-        Protocol::OpenAiResponses => Box::new(OpenAiResponsesParser::default()),
-        Protocol::AnthropicMessages => Box::new(AnthropicMessagesParser::default()),
-        Protocol::GeminiNative => Box::new(GeminiParser::default()),
-    };
-    let mut outcome = pump_response(response, tx, parser).await?;
+    let parser = parser_for(request);
+    let mut outcome = pump_response_collect(response, tx, parser).await?.outcome;
     outcome.upstream_protocol = Some(upstream_protocol);
     outcome.http_status = http_status;
     Ok(outcome)
@@ -1177,6 +1665,7 @@ mod tests {
             upstream_model: "upstream-model",
             messages,
             options,
+            tools: &[],
         }
     }
 
@@ -1201,16 +1690,13 @@ mod tests {
     fn request_bodies_declare_images_and_advanced_options() {
         let messages = vec![
             ChatMessage::text("system", "be brief"),
-            ChatMessage {
-                role: "user",
-                parts: vec![
+            ChatMessage::user_with_parts(vec![
                     MessagePart::Text("what is in this image?".into()),
                     MessagePart::Image {
                         media_type: "image/png".into(),
                         data: "QUJD".into(),
                     },
-                ],
-            },
+                ]),
         ];
         let options = ModelOptions {
             max_output_tokens: Some(256),
@@ -1468,5 +1954,95 @@ mod tests {
         };
         let (result, _) = tokio::join!(adapter, consumer);
         assert!(matches!(result, Err(error) if error.kind == "cancelled"));
+    }
+
+    #[test]
+    fn openai_chat_body_maps_tools_and_tool_results() {
+        let tool = ToolDefinition {
+            name: "read_file".into(),
+            description: "Read a file".into(),
+            parameters: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        };
+        let call = ToolCall {
+            id: "call_1".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path":"a.txt"}"#.into(),
+        };
+        let messages = vec![
+            ChatMessage::text("user", "看看 a.txt"),
+            ChatMessage::assistant_with_tools("", vec![call]),
+            ChatMessage::tool_result("call_1", "read_file", "hello", false),
+        ];
+        let options = ModelOptions::default();
+        let mut req = request(Protocol::OpenAiChat, "https://x", "k", &messages, &options);
+        req.tools = std::slice::from_ref(&tool);
+        let body = build_request_body(&req).unwrap();
+        assert_eq!(body["tools"][0]["function"]["name"], json!("read_file"));
+        assert_eq!(body["tool_choice"], json!("auto"));
+        assert_eq!(body["messages"][1]["tool_calls"][0]["id"], json!("call_1"));
+        assert_eq!(body["messages"][1]["tool_calls"][0]["function"]["name"], json!("read_file"));
+        assert_eq!(body["messages"][2]["role"], json!("tool"));
+        assert_eq!(body["messages"][2]["tool_call_id"], json!("call_1"));
+        assert_eq!(body["messages"][2]["content"], json!("hello"));
+    }
+
+    #[test]
+    fn parsers_collect_streamed_tool_calls() {
+        let mut chat = OpenAiChatParser::default();
+        chat.feed(r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read_file","arguments":"{\"path\":"}}]}}]}"#);
+        chat.feed(r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.txt\"}"}}]},"finish_reason":"tool_calls"}]}"#);
+        let calls = chat.take_tool_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "call_a");
+        assert_eq!(calls[0].name, "read_file");
+        assert_eq!(calls[0].arguments, r#"{"path":"a.txt"}"#);
+
+        let mut anthropic = AnthropicMessagesParser::default();
+        anthropic.feed(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"grep","input":{}}}"#);
+        anthropic.feed(r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"pattern\":\"foo\"}"}}"#);
+        let calls = anthropic.take_tool_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "toolu_1");
+        assert_eq!(calls[0].name, "grep");
+        assert_eq!(calls[0].arguments, r#"{"pattern":"foo"}"#);
+
+        let mut responses = OpenAiResponsesParser::default();
+        responses.feed(r#"{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"fc_1","name":"list_dir","arguments":""}}"#);
+        responses.feed(r#"{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"path\":\".\"}"}"#);
+        let calls = responses.take_tool_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "fc_1");
+        assert_eq!(calls[0].name, "list_dir");
+        assert_eq!(calls[0].arguments, r#"{"path":"."}"#);
+    }
+
+    #[test]
+    fn anthropic_body_maps_tools_results_and_images() {
+        let tool = ToolDefinition {
+            name: "grep".into(),
+            description: "Search".into(),
+            parameters: json!({"type": "object"}),
+        };
+        let call = ToolCall {
+            id: "toolu_1".into(),
+            name: "grep".into(),
+            arguments: r#"{"pattern":"foo"}"#.into(),
+        };
+        let messages = vec![
+            ChatMessage::text("system", "rules"),
+            ChatMessage::text("user", "find foo"),
+            ChatMessage::assistant_with_tools("", vec![call]),
+            ChatMessage::tool_result("toolu_1", "grep", "a.rs:1: foo", false),
+        ];
+        let options = ModelOptions::default();
+        let mut req = request(Protocol::AnthropicMessages, "https://x", "k", &messages, &options);
+        req.tools = std::slice::from_ref(&tool);
+        let body = build_request_body(&req).unwrap();
+        assert_eq!(body["tools"][0]["name"], json!("grep"));
+        assert_eq!(body["messages"][1]["content"][0]["type"], json!("tool_use"));
+        assert_eq!(body["messages"][1]["content"][0]["input"]["pattern"], json!("foo"));
+        assert_eq!(body["messages"][2]["role"], json!("user"));
+        assert_eq!(body["messages"][2]["content"][0]["type"], json!("tool_result"));
+        assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], json!("toolu_1"));
     }
 }

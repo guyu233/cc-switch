@@ -154,14 +154,48 @@ pub mod agent {
 
     #[derive(Clone, PartialEq, ::prost::Message)]
     pub struct AgentRunRequest {
+        #[prost(message, optional, tag = "1")]
+        pub conversation_state: Option<ConversationStateStructure>,
         #[prost(message, optional, tag = "2")]
         pub action: Option<ConversationAction>,
         #[prost(message, optional, tag = "3")]
         pub model_details: Option<ModelDetails>,
+        #[prost(message, optional, tag = "4")]
+        pub mcp_tools: Option<McpTools>,
         #[prost(message, optional, tag = "9")]
         pub requested_model: Option<RequestedModel>,
+        #[prost(string, optional, tag = "8")]
+        pub custom_system_prompt: Option<String>,
         #[prost(string, optional, tag = "5")]
         pub conversation_id: Option<String>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct ConversationStateStructure {
+        #[prost(bytes = "vec", repeated, tag = "1")]
+        pub root_prompt_messages_json: Vec<Vec<u8>>,
+        #[prost(bytes = "vec", repeated, tag = "8")]
+        pub turns: Vec<Vec<u8>>,
+        #[prost(optional, enumeration = "i32", tag = "10")]
+        pub mode: Option<i32>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct McpTools {
+        #[prost(message, repeated, tag = "1")]
+        pub mcp_tools: Vec<McpToolDefinition>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct McpToolDefinition {
+        #[prost(string, tag = "1")]
+        pub name: String,
+        #[prost(string, tag = "2")]
+        pub description: String,
+        #[prost(string, tag = "5")]
+        pub tool_name: String,
+        #[prost(string, optional, tag = "6")]
+        pub input_schema_json: Option<String>,
     }
 
     #[derive(Clone, PartialEq, ::prost::Message)]
@@ -225,8 +259,40 @@ pub mod agent {
     pub struct UserMessageAction {
         #[prost(message, optional, tag = "1")]
         pub user_message: Option<UserMessage>,
+        #[prost(message, optional, tag = "2")]
+        pub request_context: Option<RequestContext>,
+        #[prost(message, repeated, tag = "4")]
+        pub prepend_user_messages: Vec<UserMessage>,
         #[prost(message, optional, tag = "7")]
         pub conversation_history: Option<ConversationHistory>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct RequestContext {
+        #[prost(message, repeated, tag = "2")]
+        pub rules: Vec<CursorRule>,
+        #[prost(message, optional, tag = "4")]
+        pub env: Option<RequestContextEnv>,
+        #[prost(map = "string, string", tag = "20")]
+        pub file_contents: std::collections::HashMap<String, String>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct RequestContextEnv {
+        #[prost(string, repeated, tag = "2")]
+        pub workspace_paths: Vec<String>,
+        #[prost(string, tag = "11")]
+        pub project_folder: String,
+        #[prost(string, optional, tag = "21")]
+        pub process_working_directory: Option<String>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct CursorRule {
+        #[prost(string, tag = "1")]
+        pub full_path: String,
+        #[prost(string, tag = "2")]
+        pub content: String,
     }
 
     #[derive(Clone, PartialEq, ::prost::Message)]
