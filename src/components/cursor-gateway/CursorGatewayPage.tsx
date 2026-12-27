@@ -638,7 +638,7 @@ function SelfCheckButton() {
  * 只模拟 Cursor 客户端的本地账号状态与账号/用量查询响应，
  * 不写入用量页/账单页，也不改写官方额度。
  */
-function AccountSimulationCard() {
+export function AccountSimulationCard() {
   const { t } = useTranslation();
   const accountQuery = useCursorAccountState();
   const setSimulation = useSetCursorAccountSimulation();
@@ -708,7 +708,7 @@ function AccountSimulationCard() {
  * 功能路由设置（P3b/P4）：TAB / Commit / Molten / 自动更新保留值。
  * 全部保存到 features.json；关闭或留空时相应功能回退官方透传。
  */
-function FeatureRoutingCard() {
+export function FeatureRoutingCard() {
   const { t } = useTranslation();
   const query = useCursorFeatureSettings();
   const save = useSaveCursorFeatureSettings();

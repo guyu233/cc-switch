@@ -18,6 +18,7 @@ import { qoderEdition } from "@/config/qoder";
 import { workbuddyEdition } from "@/config/workbuddy";
 import { CodexAuthSettings } from "@/components/settings/CodexAuthSettings";
 import { CopilotVscodeSettings } from "@/components/settings/CopilotVscodeSettings";
+import { CursorGatewaySettingsSection } from "@/components/settings/CursorGatewaySettingsSection";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import {
   SettingsBlock,
@@ -194,6 +195,7 @@ export function AppConfigSection({
             )}
             {directoryRow(app)}
           </SettingsCard>
+          {app === "cursor" && <CursorGatewaySettingsSection />}
         </SettingsBlock>
       ))}
     </>

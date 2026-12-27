@@ -1602,7 +1602,6 @@ function App() {
             </Button>
           )}
           {currentView === "providers" &&
-            activeApp !== "cursor" &&
             (settingsData?.showProviderSearch ?? true) && (
               <HoverTip
                 content={t("provider.searchButtonTip", {
@@ -1621,7 +1620,7 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && activeApp !== "cursor" && (
+          {currentView === "providers" && (
             <Button
               variant="solid"
               size="regular"
@@ -1786,9 +1785,7 @@ function App() {
 
   const renderAppPage = () => {
     const body = (() => {
-      if (activeApp === "cursor") {
-        // Cursor 只有一页：顶部「直连 / 接管」是视图切换，左列供应商、右列模型目录，
-        // 诊断在抽屉里；不再复用通用的供应商列表页和「添加供应商」按钮。
+      if (activeApp === "cursor" && currentView === "cursorTakeover") {
         return (
           <Suspense fallback={null}>
             <CursorGatewayPage />

@@ -5549,6 +5549,10 @@
       "maxConcurrency": "Max concurrency",
       "timeoutMs": "Timeout (ms)",
       "autoUpdate": "Keep auto-update (local routing does not disable it)"
+    },
+    "gateway": {
+      "title": "Local gateway takeover",
+      "conflicts": "Pending restore keys: {{keys}}"
     }
   },
   "cursor": {

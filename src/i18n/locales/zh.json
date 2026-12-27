@@ -5549,6 +5549,10 @@
       "maxConcurrency": "最大并发",
       "timeoutMs": "超时（毫秒）",
       "autoUpdate": "保留自动更新（本地路由不关闭）"
+    },
+    "gateway": {
+      "title": "本地网关接管",
+      "conflicts": "待恢复设置：{{keys}}"
     }
   },
   "cursor": {
