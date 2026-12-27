@@ -39,6 +39,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input, fieldClass } from "@/components/ui/input";
+import { CursorCatalogProviderForm } from "@/components/providers/forms/CursorCatalogProviderForm";
 import { Label } from "@/components/ui/label";
 import {
   Sheet,
@@ -88,13 +89,6 @@ import type {
 type ModelFilter = "all" | "selected";
 
 const CARD_CLASS = "rounded-xl border border-border bg-surface p-4";
-
-const PROTOCOLS: CursorProtocol[] = [
-  "openai_chat",
-  "openai_responses",
-  "anthropic_messages",
-  "gemini_native",
-];
 
 const REASON_LABELS: Record<string, string> = {
   model_disabled: "cursorGateway.modelStatus.model_disabled",
@@ -1209,55 +1203,6 @@ function ProviderDialog({
 }) {
   const { t } = useTranslation();
   const saveProvider = useSaveCursorProvider();
-  const [name, setName] = useState(provider?.name ?? "");
-  const [protocol, setProtocol] = useState<CursorProtocol>(
-    provider?.protocol ?? "openai_chat",
-  );
-  const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? "");
-  const [fullUrl, setFullUrl] = useState(provider?.fullUrl ?? false);
-  const [apiKey, setApiKey] = useState("");
-  const [clearApiKey, setClearApiKey] = useState(false);
-  const [preset, setPreset] = useState(provider?.preset ?? "custom");
-  const [error, setError] = useState("");
-
-  const applyPreset = (key: string) => {
-    setPreset(key);
-    const found = presets.find((item) => item.key === key);
-    if (found) {
-      setProtocol(found.protocol);
-      setBaseUrl(found.baseUrl);
-      setFullUrl(found.fullUrl);
-    }
-  };
-
-  const submit = async () => {
-    setError("");
-    if (!name.trim()) {
-      setError(t("cursorGateway.providerDialog.nameRequired"));
-      return;
-    }
-    if (baseUrl.trim() && !/^https?:\/\//.test(baseUrl.trim())) {
-      setError(t("cursorGateway.providerDialog.baseUrlInvalid"));
-      return;
-    }
-    try {
-      await saveProvider.mutateAsync({
-        id: provider?.id,
-        name: name.trim(),
-        protocol,
-        baseUrl: baseUrl.trim(),
-        fullUrl,
-        preset,
-        apiKey: apiKey.trim() ? apiKey.trim() : undefined,
-        clearApiKey: clearApiKey || undefined,
-        expectedRevision: provider?.revision,
-      });
-      onClose();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  };
-
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
@@ -1271,131 +1216,16 @@ function ProviderDialog({
             {t("cursorGateway.providerDialog.description")}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <div className="space-y-1.5">
-            <Label htmlFor="cursor-provider-name">
-              {t("cursorGateway.providerDialog.name")}
-            </Label>
-            <Input
-              id="cursor-provider-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="cursor-provider-preset">
-                {t("cursorGateway.providerDialog.preset")}
-              </Label>
-              <select
-                id="cursor-provider-preset"
-                className={fieldClass}
-                value={preset}
-                onChange={(event) => applyPreset(event.target.value)}
-              >
-                <option value="custom">
-                  {t("cursorGateway.providerDialog.presetCustom")}
-                </option>
-                {presets.map((item) => (
-                  <option key={item.key} value={item.key}>
-                    {item.key}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="cursor-provider-protocol">
-                {t("cursorGateway.providerDialog.protocol")}
-              </Label>
-              <select
-                id="cursor-provider-protocol"
-                className={fieldClass}
-                value={protocol}
-                onChange={(event) =>
-                  setProtocol(event.target.value as CursorProtocol)
-                }
-              >
-                {PROTOCOLS.map((item) => (
-                  <option key={item} value={item}>
-                    {t(`cursorGateway.protocol.${item}`)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="cursor-provider-base-url">
-              {t("cursorGateway.providerDialog.baseUrl")}
-            </Label>
-            <Input
-              id="cursor-provider-base-url"
-              value={baseUrl}
-              placeholder="https://api.example.com/v1"
-              onChange={(event) => setBaseUrl(event.target.value)}
-            />
-            <label className="mt-1 inline-flex items-center gap-2 text-xs text-fg-2">
-              <Checkbox
-                checked={fullUrl}
-                onCheckedChange={(checked) => setFullUrl(checked)}
-              />
-              {t("cursorGateway.providerDialog.fullUrl")}
-            </label>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="cursor-provider-api-key">
-              {t("cursorGateway.providerDialog.apiKey")}
-            </Label>
-            <Input
-              id="cursor-provider-api-key"
-              type="password"
-              value={apiKey}
-              placeholder={
-                provider?.hasApiKey
-                  ? t("cursorGateway.providerDialog.apiKeyKeep")
-                  : "sk-..."
-              }
-              onChange={(event) => {
-                setApiKey(event.target.value);
-                if (event.target.value) setClearApiKey(false);
-              }}
-            />
-            {provider?.hasApiKey && (
-              <label className="mt-1 inline-flex items-center gap-2 text-xs text-fg-2">
-                <Checkbox
-                  checked={clearApiKey}
-                  onCheckedChange={(checked) => {
-                    setClearApiKey(checked);
-                    if (checked) setApiKey("");
-                  }}
-                />
-                {t("cursorGateway.providerDialog.clearApiKey")}
-              </label>
-            )}
-            <p className="text-xs text-fg-3">
-              {t("cursorGateway.providerDialog.apiKeyHint")}
-            </p>
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button
-            variant="solid"
-            disabled={saveProvider.isPending}
-            onClick={() => void submit()}
-          >
-            {saveProvider.isPending && (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            )}
-            {t("cursorGateway.providerDialog.save")}
-          </Button>
-        </DialogFooter>
+        <CursorCatalogProviderForm
+          provider={provider}
+          presets={presets}
+          submitLabel={t("cursorGateway.providerDialog.save")}
+          onCancel={onClose}
+          onSubmit={async (payload) => {
+            await saveProvider.mutateAsync(payload);
+            onClose();
+          }}
+        />
       </DialogContent>
     </Dialog>
   );
