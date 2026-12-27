@@ -3,14 +3,22 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Form } from "@/components/ui/form";
+import { Form, FormLabel } from "@/components/ui/form";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
-import { Label } from "@/components/ui/label";
+import { HoverTip } from "@/components/ui/hover-tip";
+import JsonEditor from "@/components/JsonEditor";
+import { useDarkMode } from "@/hooks/useDarkMode";
+import { toast } from "@/lib/toast";
 import type { ProviderFormData } from "@/lib/schemas/provider";
+import {
+  fetchModelsForConfig,
+  showFetchModelsError,
+  type FetchedModel,
+} from "@/lib/api/model-fetch";
 import type { ProviderFormProps } from "./ProviderForm";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
-import ApiKeyInput from "./ApiKeyInput";
+import { FetchedModelPicker } from "./FetchedModelPicker";
+import { ApiKeySection } from "./shared/ApiKeySection";
 import { FieldError, fieldErrorProps } from "./shared/FieldError";
 
 interface CursorModelRow {
@@ -80,6 +88,7 @@ export function CursorProviderForm({
   showButtons = true,
 }: ProviderFormProps) {
   const { t } = useTranslation();
+  const isDarkMode = useDarkMode();
   const initial = readSettings(initialData?.settingsConfig);
   const [baseUrl, setBaseUrl] = useState(initial.baseUrl);
   const [apiKey, setApiKey] = useState(initial.apiKey);
@@ -149,6 +158,51 @@ export function CursorProviderForm({
     );
   };
 
+  const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
+  const [isFetchingModels, setIsFetchingModels] = useState(false);
+
+  const handleFetchModels = () => {
+    if (!baseUrl.trim() || !apiKey.trim()) {
+      showFetchModelsError(null, t, {
+        hasApiKey: Boolean(apiKey.trim()),
+        hasBaseUrl: Boolean(baseUrl.trim()),
+      });
+      return;
+    }
+    setIsFetchingModels(true);
+    fetchModelsForConfig(baseUrl.trim(), apiKey.trim())
+      .then((result) => {
+        const list = [...new Map(result.map((m) => [m.id, m])).values()];
+        setFetchedModels(list);
+        if (list.length === 0) toast.info(t("providerForm.fetchModelsEmpty"));
+      })
+      .catch((err) => {
+        console.warn("[ModelFetch] Failed:", err);
+        showFetchModelsError(err, t);
+      })
+      .finally(() => setIsFetchingModels(false));
+  };
+
+  const handleApplyFetchedModels = ({
+    add,
+    remove,
+  }: {
+    add: string[];
+    remove: string[];
+  }) => {
+    setModels((rows) => {
+      const kept = remove.length
+        ? rows.filter((row) => !remove.includes(row.id.trim()))
+        : rows;
+      const existing = new Set(kept.map((row) => row.id.trim()));
+      const additions = add
+        .filter((id) => !existing.has(id))
+        .map((id) => ({ id, displayName: id, upstreamModel: id }));
+      const next = [...kept, ...additions];
+      return next.length > 0 ? next : [emptyRow()];
+    });
+  };
+
   return (
     <Form {...form}>
       <form
@@ -196,62 +250,68 @@ export function CursorProviderForm({
         <fieldset disabled={busy} className="min-w-0 space-y-6 border-0 p-0">
           <BasicFormFields form={form} nameError={show(nameError)} />
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor={BASE_URL_FIELD} className={REQUIRED_LABEL}>
-                {t("cursor.gateway.form.baseUrl")}
-              </Label>
-              <Input
-                id={BASE_URL_FIELD}
-                value={baseUrl}
-                onChange={(event) => setBaseUrl(event.target.value)}
-                placeholder="https://api.example.com/v1"
-                aria-required="true"
-                {...fieldErrorProps(BASE_URL_FIELD, show(baseUrlError))}
-              />
-              <FieldError field={BASE_URL_FIELD} message={show(baseUrlError)} />
-              <p className="text-xs text-fg-3">
-                {t("cursor.gateway.form.baseUrlHint")}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <ApiKeyInput
-                id={API_KEY_FIELD}
-                value={apiKey}
-                onChange={setApiKey}
-                required
-                placeholder="sk-..."
-                error={show(apiKeyError)}
-              />
-            </div>
+          <ApiKeySection
+            id={API_KEY_FIELD}
+            value={apiKey}
+            onChange={setApiKey}
+            shouldShowLink={false}
+            websiteUrl={initialData?.websiteUrl ?? ""}
+            required
+            error={show(apiKeyError)}
+          />
+
+          <div className="space-y-2">
+            <FormLabel htmlFor={BASE_URL_FIELD} className={REQUIRED_LABEL}>
+              {t("cursor.gateway.form.baseUrl")}
+            </FormLabel>
+            <ImeSafeInput
+              id={BASE_URL_FIELD}
+              value={baseUrl}
+              onValueChange={setBaseUrl}
+              placeholder="https://api.example.com/v1"
+              aria-required="true"
+              {...fieldErrorProps(BASE_URL_FIELD, show(baseUrlError))}
+            />
+            <FieldError field={BASE_URL_FIELD} message={show(baseUrlError)} />
+            <p className="text-xs text-fg-2">
+              {t("cursor.gateway.form.baseUrlHint")}
+            </p>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-3 border-l border-border pl-3">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-medium text-fg-1">
-                  {t("cursor.gateway.form.models")}
-                </h3>
-                <p className="mt-0.5 text-xs text-fg-3">
-                  {t("cursor.gateway.form.modelsHint")}
-                </p>
+              <FormLabel className={REQUIRED_LABEL}>
+                {t("cursor.gateway.form.models")}
+              </FormLabel>
+              <div className="flex gap-1">
+                <FetchedModelPicker
+                  models={fetchedModels}
+                  configuredModelIds={filledModels.map((row) => row.id.trim())}
+                  onApply={handleApplyFetchedModels}
+                  onFetch={handleFetchModels}
+                  isFetching={isFetchingModels}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setModels((rows) => [...rows, emptyRow()])}
+                  className="h-7 gap-1"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t("cursor.gateway.form.addModel")}
+                </Button>
               </div>
-              <Button
-                type="button"
-                variant="neutral"
-                size="compact"
-                onClick={() => setModels((rows) => [...rows, emptyRow()])}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {t("cursor.gateway.form.addModel")}
-              </Button>
             </div>
+            <p className="text-xs text-fg-2">
+              {t("cursor.gateway.form.modelsHint")}
+            </p>
 
-            <div className="hidden grid-cols-[1fr_1fr_1fr_auto] gap-2 px-0.5 text-xs text-fg-3 sm:grid">
+            <div className="hidden grid-cols-[1fr_1fr_1fr_auto] gap-2 px-1 text-xs text-fg-2 sm:grid">
               <span>{t("cursor.gateway.form.modelId")}</span>
               <span>{t("cursor.gateway.form.displayName")}</span>
               <span>{t("cursor.gateway.form.upstreamModel")}</span>
-              <span className="w-8" />
+              <span className="w-9" />
             </div>
             <div className="space-y-2">
               {models.map((row, index) => {
@@ -263,25 +323,28 @@ export function CursorProviderForm({
                     : modelField(index, "id");
                 return (
                   <div key={index} className="space-y-1">
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
-                      <Input
-                        aria-label={t("cursor.gateway.form.modelId")}
-                        value={row.id}
-                        placeholder="ccswitch-deepseek"
-                        onChange={(event) =>
-                          updateModel(index, "id", event.target.value)
-                        }
-                        {...fieldErrorProps(firstErrorField, show(error))}
-                      />
-                      <Input
+                    <div className="flex items-start gap-2">
+                      <div className="flex-1 space-y-1">
+                        <ImeSafeInput
+                          aria-label={t("cursor.gateway.form.modelId")}
+                          value={row.id}
+                          placeholder="ccswitch-deepseek"
+                          onValueChange={(value) =>
+                            updateModel(index, "id", value)
+                          }
+                          {...fieldErrorProps(firstErrorField, show(error))}
+                        />
+                      </div>
+                      <ImeSafeInput
                         aria-label={t("cursor.gateway.form.displayName")}
                         value={row.displayName}
                         placeholder={t(
                           "cursor.gateway.form.displayNamePlaceholder",
                         )}
-                        onChange={(event) =>
-                          updateModel(index, "displayName", event.target.value)
+                        onValueChange={(value) =>
+                          updateModel(index, "displayName", value)
                         }
+                        className="flex-1"
                       />
                       <ImeSafeInput
                         aria-label={t("cursor.gateway.form.upstreamModel")}
@@ -290,30 +353,61 @@ export function CursorProviderForm({
                         onValueChange={(value) =>
                           updateModel(index, "upstreamModel", value)
                         }
+                        className="flex-1"
                       />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-compact"
-                        aria-label={t("cursor.gateway.form.removeModel")}
-                        disabled={models.length <= 1}
-                        onClick={() =>
-                          setModels((rows) =>
-                            rows.length <= 1
-                              ? rows
-                              : rows.filter((_, i) => i !== index),
-                          )
-                        }
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      <HoverTip content={t("common.delete")}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={t("cursor.gateway.form.removeModel")}
+                          className="h-9 w-9 shrink-0 text-fg-2 hover:text-destructive"
+                          disabled={models.length <= 1}
+                          onClick={() =>
+                            setModels((rows) =>
+                              rows.length <= 1
+                                ? rows
+                                : rows.filter((_, i) => i !== index),
+                            )
+                          }
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </HoverTip>
                     </div>
-                    <FieldError field={firstErrorField} message={show(error)} />
+                    <FieldError
+                      field={firstErrorField}
+                      message={show(error)}
+                    />
                   </div>
                 );
               })}
             </div>
             <FieldError field={MODELS_FIELD} message={show(modelsError)} />
+          </div>
+
+          <div className="space-y-2">
+            <FormLabel>{t("provider.configJson")}</FormLabel>
+            <JsonEditor
+              value={JSON.stringify(
+                {
+                  baseUrl: baseUrl.trim(),
+                  apiKey: apiKey.trim(),
+                  models: filledModels.map((row) => ({
+                    id: row.id.trim(),
+                    displayName: row.displayName.trim() || row.id.trim(),
+                    upstreamModel: row.upstreamModel.trim(),
+                  })),
+                },
+                null,
+                2,
+              )}
+              onChange={() => {}}
+              rows={3}
+              showValidation={false}
+              language="json"
+              darkMode={isDarkMode}
+            />
           </div>
         </fieldset>
         {showButtons && (
