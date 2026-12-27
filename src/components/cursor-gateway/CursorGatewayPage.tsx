@@ -84,13 +84,10 @@ import type {
   CursorModelCapabilities,
   CursorProtocol,
 } from "@/lib/api/cursorGateway";
-import { isWindows } from "@/lib/platform";
 
-const VIEW_STORAGE_KEY = "ccswitch.cursor.view";
-const CARD_CLASS = "rounded-xl border border-border bg-surface p-4";
-
-type ViewMode = "direct" | "takeover";
 type ModelFilter = "all" | "selected";
+
+const CARD_CLASS = "rounded-xl border border-border bg-surface p-4";
 
 const PROTOCOLS: CursorProtocol[] = [
   "openai_chat",
@@ -112,16 +109,6 @@ const REASON_LABELS: Record<string, string> = {
   provider_missing: "cursorGateway.modelStatus.provider_missing",
   excluded: "cursorGateway.modelStatus.excluded",
 };
-
-function readInitialView(): ViewMode {
-  try {
-    const saved = window.localStorage.getItem(VIEW_STORAGE_KEY);
-    if (saved === "direct" || saved === "takeover") return saved;
-  } catch {
-    // 忽略存储不可用
-  }
-  return "direct";
-}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -145,7 +132,6 @@ export function CursorGatewayPage() {
   const catalogQuery = useCursorCatalogView();
   const status = statusQuery.data;
   const catalog = catalogQuery.data;
-  const [view, setView] = useState<ViewMode>(readInitialView);
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(
     null,
   );
@@ -167,29 +153,6 @@ export function CursorGatewayPage() {
   const setEnabled = useSetCursorGatewayEnabled();
   const forceDisable = useForceDisableCursorGateway();
   const testModel = useTestCursorModel();
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(VIEW_STORAGE_KEY, view);
-    } catch {
-      // ignore
-    }
-  }, [view]);
-
-  // 首次拿到状态且没有任何供应商数据时，优先停在接管视图的「添加供应商」入口。
-  useEffect(() => {
-    if (!catalog || !status) return;
-    if (catalog.providers.length === 0 && view === "direct") {
-      try {
-        if (!window.localStorage.getItem(VIEW_STORAGE_KEY)) {
-          setView("takeover");
-        }
-      } catch {
-        // ignore
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalog?.providers.length, status !== undefined]);
 
   const providers = useMemo(() => catalog?.providers ?? [], [catalog]);
   const selectedCount = catalog?.selectedCount ?? 0;
@@ -269,28 +232,6 @@ export function CursorGatewayPage() {
         {/* 顶部：视图（查看 ≠ 生效） */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <div
-              role="tablist"
-              aria-label={t("cursorGateway.mode.switcherAria")}
-              className="inline-flex rounded-lg border border-border bg-subtle p-0.5"
-            >
-              {(["direct", "takeover"] as const).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === item}
-                  className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
-                    view === item
-                      ? "bg-surface text-fg-1 shadow-sm"
-                      : "text-fg-3 hover:text-fg-1"
-                  }`}
-                  onClick={() => setView(item)}
-                >
-                  {t(`cursorGateway.mode.${item}`)}
-                </button>
-              ))}
-            </div>
             {status && (
               <Badge
                 variant="outline"
@@ -308,6 +249,7 @@ export function CursorGatewayPage() {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {status && !status.caTrusted && <CaInstallButton small />}
             <SelfCheckButton />
             <Button
               variant="neutral"
@@ -400,216 +342,207 @@ export function CursorGatewayPage() {
 
         <AccountSimulationCard />
 
-        {view === "direct" ? (
-          <DirectView
-            status={status}
-            busy={busy}
-            onRestore={() => setEnabled.mutate(false)}
-            onOpenDiagnostics={() => setDiagnosticsOpen(true)}
-          />
-        ) : (
-          <div className="space-y-3">
-            <p className="text-sm text-fg-2">
-              {t("cursorGateway.mode.takeoverDescription")}
-            </p>
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-              {/* 左列：供应商列表 */}
-              <aside
-                className="space-y-2"
-                aria-label={t("cursorGateway.providers.title")}
+        <div className="space-y-3">
+          <p className="text-sm text-fg-2">
+            {t("cursorGateway.mode.takeoverDescription")}
+          </p>
+          <div className="space-y-4">
+            {/* 左列：供应商列表 */}
+            <aside
+              className="space-y-2"
+              aria-label={t("cursorGateway.providers.title")}
+            >
+              <button
+                type="button"
+                aria-pressed={selectedProviderId === null}
+                onClick={() => setSelectedProviderId(null)}
+                className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-start text-sm ${
+                  selectedProviderId === null
+                    ? "border-ring bg-subtle"
+                    : "border-border bg-surface hover:bg-subtle"
+                }`}
               >
-                <button
-                  type="button"
-                  aria-pressed={selectedProviderId === null}
-                  onClick={() => setSelectedProviderId(null)}
-                  className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-start text-sm ${
-                    selectedProviderId === null
-                      ? "border-ring bg-subtle"
-                      : "border-border bg-surface hover:bg-subtle"
-                  }`}
-                >
-                  <span className="truncate font-medium text-fg-1">
-                    {t("cursorGateway.providers.allSelected")}
-                  </span>
-                  <span className="text-xs text-fg-3">{selectedCount}</span>
-                </button>
-                {providers.map((provider) => {
-                  const selectedInProvider = provider.models.filter(
-                    (model) => model.effective,
-                  ).length;
-                  return (
-                    <button
-                      key={provider.id}
-                      type="button"
-                      aria-pressed={selectedProviderId === provider.id}
-                      onClick={() => setSelectedProviderId(provider.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-start text-sm ${
-                        selectedProviderId === provider.id
-                          ? "border-ring bg-subtle"
-                          : "border-border bg-surface hover:bg-subtle"
-                      }`}
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium text-fg-1">
-                          {provider.name}
-                        </span>
-                        <span className="block truncate text-xs text-fg-3">
-                          {provider.enabled
-                            ? `${selectedInProvider} / ${provider.models.length}`
-                            : t("cursorGateway.providers.disabled")}
-                        </span>
+                <span className="truncate font-medium text-fg-1">
+                  {t("cursorGateway.providers.allSelected")}
+                </span>
+                <span className="text-xs text-fg-3">{selectedCount}</span>
+              </button>
+              {providers.map((provider) => {
+                const selectedInProvider = provider.models.filter(
+                  (model) => model.effective,
+                ).length;
+                return (
+                  <button
+                    key={provider.id}
+                    type="button"
+                    aria-pressed={selectedProviderId === provider.id}
+                    onClick={() => setSelectedProviderId(provider.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-start text-sm ${
+                      selectedProviderId === provider.id
+                        ? "border-ring bg-subtle"
+                        : "border-border bg-surface hover:bg-subtle"
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-fg-1">
+                        {provider.name}
                       </span>
-                    </button>
-                  );
-                })}
-                {providers.length === 0 && (
-                  <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-fg-3">
-                    {t("cursorGateway.providers.noProvidersHint")}
-                  </p>
-                )}
-                <Button
-                  variant="neutral"
-                  size="compact"
-                  className="w-full justify-center"
-                  onClick={() => setProviderDialog({ open: true })}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("cursorGateway.actions.addProvider")}
-                </Button>
-              </aside>
-
-              {/* 右列：模型目录 */}
-              <section
-                className={`${CARD_CLASS} min-w-0 space-y-3`}
-                aria-label={t("cursorGateway.models.title")}
+                      <span className="block truncate text-xs text-fg-3">
+                        {provider.enabled
+                          ? `${selectedInProvider} / ${provider.models.length}`
+                          : t("cursorGateway.providers.disabled")}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+              {providers.length === 0 && (
+                <p className="rounded-lg border border-dashed border-border px-3 py-2 text-xs text-fg-3">
+                  {t("cursorGateway.providers.noProvidersHint")}
+                </p>
+              )}
+              <Button
+                variant="neutral"
+                size="compact"
+                className="w-full justify-center"
+                onClick={() => setProviderDialog({ open: true })}
               >
-                {currentProvider ? (
-                  <ProviderDetail
-                    provider={currentProvider}
-                    filter={filter}
-                    onFilterChange={setFilter}
-                    search={search}
-                    onSearchChange={setSearch}
-                    visibleModels={visibleModels}
-                    onEditProvider={() =>
-                      setProviderDialog({
-                        open: true,
-                        provider: currentProvider,
-                      })
-                    }
-                    onAddModel={() =>
-                      setModelDialog({
-                        open: true,
-                        providerId: currentProvider.id,
-                      })
-                    }
-                    onEditModel={(model) =>
-                      setModelDialog({
-                        open: true,
-                        providerId: currentProvider.id,
-                        model,
-                      })
-                    }
-                    onTestModel={(model) =>
-                      testModel.mutate(
-                        model.effective && model.clientModelId
-                          ? { clientModelId: model.clientModelId }
-                          : {
-                              providerId: model.providerId,
-                              entryId: model.entryId,
-                            },
-                      )
-                    }
-                    testing={
-                      testModel.isPending ? (testModel.variables ?? null) : null
-                    }
-                  />
-                ) : (
-                  <AllSelectedDetail
-                    selectedModels={selectedModels}
-                    filter={filter}
-                    onFilterChange={setFilter}
-                    search={search}
-                    onSearchChange={setSearch}
-                    visibleModels={visibleModels}
-                    onEditModel={(model) =>
-                      setModelDialog({
-                        open: true,
-                        providerId: model.providerId,
-                        model,
-                      })
-                    }
-                    onTestModel={(model) =>
-                      testModel.mutate(
-                        model.effective && model.clientModelId
-                          ? { clientModelId: model.clientModelId }
-                          : {
-                              providerId: model.providerId,
-                              entryId: model.entryId,
-                            },
-                      )
-                    }
-                    testing={
-                      testModel.isPending ? (testModel.variables ?? null) : null
-                    }
-                  />
-                )}
-              </section>
-            </div>
+                <Plus className="h-3.5 w-3.5" />
+                {t("cursorGateway.actions.addProvider")}
+              </Button>
+            </aside>
 
-            {/* 底部动作：预览已选 / 启用接管 / 恢复直连 */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3">
-              <div className="text-xs text-fg-3">
-                {catalog?.revision
-                  ? t("cursorGateway.preview.revision", {
-                      revision: catalog.revision,
+            {/* 右列：模型目录 */}
+            <section
+              className={`${CARD_CLASS} min-w-0 space-y-3`}
+              aria-label={t("cursorGateway.models.title")}
+            >
+              {currentProvider ? (
+                <ProviderDetail
+                  provider={currentProvider}
+                  filter={filter}
+                  onFilterChange={setFilter}
+                  search={search}
+                  onSearchChange={setSearch}
+                  visibleModels={visibleModels}
+                  onEditProvider={() =>
+                    setProviderDialog({
+                      open: true,
+                      provider: currentProvider,
                     })
-                  : ""}
-                {catalog && catalog.aliasConflicts.length > 0 && (
-                  <span className="ms-2 inline-flex items-center gap-1 text-warning-text">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    {t("cursorGateway.models.aliasConflicts", {
-                      count: catalog.aliasConflicts.length,
-                    })}
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+                  }
+                  onAddModel={() =>
+                    setModelDialog({
+                      open: true,
+                      providerId: currentProvider.id,
+                    })
+                  }
+                  onEditModel={(model) =>
+                    setModelDialog({
+                      open: true,
+                      providerId: currentProvider.id,
+                      model,
+                    })
+                  }
+                  onTestModel={(model) =>
+                    testModel.mutate(
+                      model.effective && model.clientModelId
+                        ? { clientModelId: model.clientModelId }
+                        : {
+                            providerId: model.providerId,
+                            entryId: model.entryId,
+                          },
+                    )
+                  }
+                  testing={
+                    testModel.isPending ? (testModel.variables ?? null) : null
+                  }
+                />
+              ) : (
+                <AllSelectedDetail
+                  selectedModels={selectedModels}
+                  filter={filter}
+                  onFilterChange={setFilter}
+                  search={search}
+                  onSearchChange={setSearch}
+                  visibleModels={visibleModels}
+                  onEditModel={(model) =>
+                    setModelDialog({
+                      open: true,
+                      providerId: model.providerId,
+                      model,
+                    })
+                  }
+                  onTestModel={(model) =>
+                    testModel.mutate(
+                      model.effective && model.clientModelId
+                        ? { clientModelId: model.clientModelId }
+                        : {
+                            providerId: model.providerId,
+                            entryId: model.entryId,
+                          },
+                    )
+                  }
+                  testing={
+                    testModel.isPending ? (testModel.variables ?? null) : null
+                  }
+                />
+              )}
+            </section>
+          </div>
+
+          {/* 底部动作：预览已选 / 启用接管 / 恢复直连 */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3">
+            <div className="text-xs text-fg-3">
+              {catalog?.revision
+                ? t("cursorGateway.preview.revision", {
+                    revision: catalog.revision,
+                  })
+                : ""}
+              {catalog && catalog.aliasConflicts.length > 0 && (
+                <span className="ms-2 inline-flex items-center gap-1 text-warning-text">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {t("cursorGateway.models.aliasConflicts", {
+                    count: catalog.aliasConflicts.length,
+                  })}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="neutral"
+                size="compact"
+                disabled={selectedCount === 0 && !takeoverOn}
+                onClick={() => setPreviewOpen(true)}
+              >
+                <Eye className="h-3.5 w-3.5" />
+                {t("cursorGateway.actions.previewSelected", {
+                  count: selectedCount,
+                })}
+              </Button>
+              {takeoverOn ? (
                 <Button
-                  variant="neutral"
+                  variant="outline"
                   size="compact"
-                  disabled={selectedCount === 0 && !takeoverOn}
+                  disabled={busy}
+                  onClick={() => setEnabled.mutate(false)}
+                >
+                  {t("cursorGateway.actions.restoreDirect")}
+                </Button>
+              ) : (
+                <Button
+                  variant="solid"
+                  size="compact"
+                  disabled={busy || selectedCount === 0}
                   onClick={() => setPreviewOpen(true)}
                 >
-                  <Eye className="h-3.5 w-3.5" />
-                  {t("cursorGateway.actions.previewSelected", {
-                    count: selectedCount,
-                  })}
+                  <Zap className="h-3.5 w-3.5" />
+                  {t("cursorGateway.actions.enableTakeover")}
                 </Button>
-                {takeoverOn ? (
-                  <Button
-                    variant="outline"
-                    size="compact"
-                    disabled={busy}
-                    onClick={() => setEnabled.mutate(false)}
-                  >
-                    {t("cursorGateway.actions.restoreDirect")}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="solid"
-                    size="compact"
-                    disabled={busy || selectedCount === 0}
-                    onClick={() => setPreviewOpen(true)}
-                  >
-                    <Zap className="h-3.5 w-3.5" />
-                    {t("cursorGateway.actions.enableTakeover")}
-                  </Button>
-                )}
-              </div>
+              )}
             </div>
           </div>
-        )}
+        </div>
       </div>
 
       {providerDialog.open && (
@@ -769,104 +702,6 @@ function AccountSimulationCard() {
         )}
       </div>
     </section>
-  );
-}
-
-function DirectView({
-  status,
-  busy,
-  onRestore,
-  onOpenDiagnostics,
-}: {
-  status?: CursorGatewayStatus;
-  busy: boolean;
-  onRestore: () => void;
-  onOpenDiagnostics: () => void;
-}) {
-  const { t } = useTranslation();
-  const applied = status?.settings === "applied";
-  return (
-    <div className="space-y-3">
-      <section className={CARD_CLASS}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h2 className="text-heading-sm font-semibold text-fg-1">
-              {t("cursorGateway.mode.directTitle")}
-            </h2>
-            <p className="text-sm text-fg-2">
-              {t("cursorGateway.mode.directDescription")}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {status?.caTrusted ? null : <CaInstallButton small />}
-            {applied || status?.proxyRunning ? (
-              <Button
-                variant="outline"
-                size="compact"
-                disabled={busy}
-                onClick={onRestore}
-              >
-                {t("cursorGateway.actions.restoreDirect")}
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
-          <InfoCell
-            label={t("cursorGateway.status.connection")}
-            value={
-              applied
-                ? t("cursorGateway.lifecycle.takeover_enabled")
-                : status?.proxyRunning
-                  ? t("cursorGateway.lifecycle.runtime_error")
-                  : t("cursorGateway.mode.direct")
-            }
-          />
-          <InfoCell
-            label={t("cursorGateway.status.networkPreference")}
-            value={t(
-              `cursorGateway.networkPreference.${status?.networkPreference ?? "unknown"}`,
-              { defaultValue: status?.networkPreference ?? "unknown" },
-            )}
-          />
-          <InfoCell
-            label={t("cursorGateway.status.publishedModels")}
-            value={t("cursorGateway.status.modelCount", {
-              count: status?.modelCount ?? 0,
-            })}
-          />
-        </dl>
-
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button variant="quiet" size="compact" onClick={onOpenDiagnostics}>
-            {t("cursorGateway.actions.diagnostics")}
-          </Button>
-          {status?.lastRestoredAt && (
-            <span className="text-xs text-fg-3">
-              {t("cursorGateway.status.lastRestoredAt", {
-                time: status.lastRestoredAt,
-              })}
-            </span>
-          )}
-        </div>
-      </section>
-      <p className="text-xs text-fg-3">{t("cursorGateway.footnote")}</p>
-      {!isWindows() && (
-        <p className="text-xs text-fg-3" data-testid="cursor-platform-note">
-          {t("cursorGateway.platformNote")}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function InfoCell({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
-      <dt className="text-xs text-fg-3">{label}</dt>
-      <dd className="text-fg-1">{value}</dd>
-    </div>
   );
 }
 

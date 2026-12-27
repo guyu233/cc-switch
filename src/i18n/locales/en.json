@@ -5275,7 +5275,7 @@
       "takeover": "Takeover",
       "directTitle": "Direct (official connection)",
       "directDescription": "Cursor uses the official connection. This view only shows state; browsing never changes the connection. Cursor settings are written only after you confirm Enable takeover.",
-      "takeoverDescription": "Choose which own models are available: providers on the left, model catalog on the right. Browsing, saving and cancelling never change the current connection; only Preview selected → Enable takeover writes Cursor settings."
+      "takeoverDescription": "Configure which own models are available: provider cards and the model catalog are laid out in a single column. Browsing, saving or cancelling never changes the current connection; only Preview selected → Enable takeover writes to Cursor."
     },
     "lifecycle": {
       "not_installed": "Cursor not installed",

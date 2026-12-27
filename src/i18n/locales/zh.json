@@ -5275,7 +5275,7 @@
       "takeover": "接管",
       "directTitle": "直连（官方连接）",
       "directDescription": "Cursor 使用官方直连。这里只展示当前状态；切换视图不会改变连接，只有「启用接管」并确认后才会写入 Cursor。",
-      "takeoverDescription": "配置哪些自有模型可用：左列供应商、右列模型目录。浏览、保存、取消都不会改变当前连接；只有「预览已选 → 启用接管」才会写入 Cursor。"
+      "takeoverDescription": "配置哪些自有模型可用：供应商卡片与模型目录纵向排列。浏览、保存、取消都不会改变当前连接；只有「预览已选 → 启用接管」才会写入 Cursor。"
     },
     "lifecycle": {
       "not_installed": "未安装 Cursor",

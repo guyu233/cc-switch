@@ -286,7 +286,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-it("shows lifecycle state in the direct view and never enables takeover by browsing", async () => {
+it("shows lifecycle state on the single provider surface without a direct/takeover switch", async () => {
   const { invoked } = mockBackend();
   renderPage();
   await waitFor(() =>
@@ -294,11 +294,8 @@ it("shows lifecycle state in the direct view and never enables takeover by brows
       screen.getByText("cursorGateway.lifecycle.providers_configured"),
     ).toBeInTheDocument(),
   );
-  // 浏览「接管」视图只是切换视图，不调用任何写客户端配置的命令。
-  const user = userEvent.setup();
-  await user.click(
-    screen.getByRole("tab", { name: "cursorGateway.mode.takeover" }),
-  );
+  // 页面固定走 CCS 本地路由：不再有直连/接管视图切换，也不在浏览时写客户端配置。
+  expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
   expect(invoked.some((call) => call.command === "cursor_gateway_enable")).toBe(
     false,
@@ -335,9 +332,6 @@ it("toggles a model through the versioned catalog command", async () => {
   const { invoked } = mockBackend();
   renderPage();
   const user = userEvent.setup();
-  await user.click(
-    screen.getByRole("tab", { name: "cursorGateway.mode.takeover" }),
-  );
   await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
   await user.click(screen.getByRole("button", { name: /Alpha/ }));
 
@@ -367,9 +361,6 @@ it("previews selected models and enables takeover only after confirmation", asyn
   const { invoked } = mockBackend();
   renderPage();
   const user = userEvent.setup();
-  await user.click(
-    screen.getByRole("tab", { name: "cursorGateway.mode.takeover" }),
-  );
   await waitFor(() =>
     expect(
       screen.getByText(/cursorGateway\.actions\.previewSelected/),
