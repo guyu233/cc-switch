@@ -2662,7 +2662,12 @@
       "noFirstToken": "No first-token timing, so no speed",
       "providerId": "Provider ID",
       "copyRequestId": "Copy request ID",
-      "requestIdCopied": "Request ID copied"
+      "requestIdCopied": "Request ID copied",
+      "requestSource": "Request source",
+      "cursorFeature": "Feature route",
+      "windowType": "Window type",
+      "protocols": "Protocol (client → upstream)",
+      "errorKind": "Error kind"
     },
     "sources": {
       "scanTitle": "Scan session logs automatically",

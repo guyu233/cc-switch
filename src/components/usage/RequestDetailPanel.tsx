@@ -208,6 +208,46 @@ function useDetailSections(request: RequestLog) {
       title: request.dataSource ?? "proxy",
     });
   }
+  if (request.requestSource) {
+    basic.push({
+      key: "requestSource",
+      label: t("usage.detail.requestSource"),
+      value: request.requestSource,
+      mono: true,
+    });
+  }
+  if (request.feature) {
+    basic.push({
+      key: "feature",
+      label: t("usage.detail.cursorFeature"),
+      value: request.feature,
+      mono: true,
+    });
+  }
+  if (request.windowType) {
+    basic.push({
+      key: "windowType",
+      label: t("usage.detail.windowType"),
+      value: request.windowType,
+      mono: true,
+    });
+  }
+  if (request.clientProtocol || request.upstreamProtocol) {
+    basic.push({
+      key: "protocols",
+      label: t("usage.detail.protocols"),
+      value: `${request.clientProtocol ?? "unknown"} → ${request.upstreamProtocol ?? "unknown"}`,
+      mono: true,
+    });
+  }
+  if (request.errorKind) {
+    basic.push({
+      key: "errorKind",
+      label: t("usage.detail.errorKind"),
+      value: request.errorKind,
+      mono: true,
+    });
+  }
   basic.push({
     key: "requestId",
     label: t("usage.requestId"),

@@ -471,6 +471,21 @@ pub struct RequestLogDetail {
     /// 写入时实际用于计价的模型名。None = v11 前的历史行，"" = 未计价的错误行。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pricing_model: Option<String>,
+    /// Cursor 扩展元数据（旧记录/非 Cursor 请求为 None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<String>,
+    #[serde(default)]
+    pub is_test: bool,
 }
 
 /// 把 29 列的查询结果映射为 `RequestLogDetail`。
@@ -519,8 +534,44 @@ fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reques
             fresh_input_tokens: row.get::<_, i64>(26)? as u32,
             reasoning_effort: row.get(27)?,
             pricing_tier: row.get(28)?,
+            request_source: None,
+            window_type: None,
+            feature: None,
+            upstream_protocol: None,
+            client_protocol: None,
+            error_kind: None,
+            is_test: false,
         }),
     )))
+}
+
+/// 补充 Cursor 扩展列（旧数据库/非 Cursor 行查询失败时保持 None）。
+fn fill_cursor_log_meta(conn: &rusqlite::Connection, log: &mut RequestLogDetail) {
+    let meta = conn.query_row(
+        "SELECT request_source, window_type, feature, upstream_protocol, client_protocol, error_kind, is_test
+         FROM proxy_request_logs WHERE request_id = ?1",
+        [&log.request_id],
+        |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<i64>>(6)?,
+            ))
+        },
+    );
+    if let Ok((source, window, feature, upstream, client, error_kind, is_test)) = meta {
+        log.request_source = source;
+        log.window_type = window;
+        log.feature = feature;
+        log.upstream_protocol = upstream;
+        log.client_protocol = client;
+        log.error_kind = error_kind;
+        log.is_test = is_test.unwrap_or(0) != 0;
+    }
 }
 
 /// 重算费用时的 SELECT 列：同 [`row_to_request_log_detail`] 的顺序，不联查供应商。
@@ -2451,6 +2502,7 @@ impl Database {
         for row in rows {
             let mut log = row?;
             Self::maybe_backfill_log_costs(&conn, &mut log, &mut pricing_cache)?;
+            fill_cursor_log_meta(&conn, &mut log);
             logs.push(log);
         }
 
@@ -2490,6 +2542,7 @@ impl Database {
             Ok(mut detail) => {
                 let mut pricing_cache = HashMap::new();
                 Self::maybe_backfill_log_costs(&conn, &mut detail, &mut pricing_cache)?;
+                fill_cursor_log_meta(&conn, &mut detail);
                 Ok(Some(detail))
             }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),

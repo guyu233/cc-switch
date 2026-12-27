@@ -2662,7 +2662,12 @@
       "noFirstToken": "没有首字计时，不算速度",
       "providerId": "供应商 ID",
       "copyRequestId": "复制请求 ID",
-      "requestIdCopied": "已复制请求 ID"
+      "requestIdCopied": "已复制请求 ID",
+      "requestSource": "请求来源",
+      "cursorFeature": "功能路由",
+      "windowType": "窗口类型",
+      "protocols": "协议（客户端 → 上游）",
+      "errorKind": "错误类型"
     },
     "sources": {
       "scanTitle": "自动扫描会话日志",

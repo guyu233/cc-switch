@@ -33,6 +33,13 @@ export interface RequestLog {
   errorMessage?: string;
   createdAt: number;
   dataSource?: string;
+  requestSource?: string;
+  windowType?: string;
+  feature?: string;
+  upstreamProtocol?: string;
+  clientProtocol?: string;
+  errorKind?: string;
+  isTest?: boolean;
 }
 
 export interface SessionSyncResult {
