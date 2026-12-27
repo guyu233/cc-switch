@@ -122,6 +122,33 @@ pub fn record_official_passthrough(
     status_code: u16,
     duration_ms: u64,
 ) {
+    record_feature_call(
+        db,
+        request_id,
+        "cursor_official",
+        "cursor-official",
+        feature,
+        window_type,
+        client_protocol,
+        status_code,
+        duration_ms,
+    );
+}
+
+/// 功能路由（TAB/Commit/checkpoint/MCP/Molten）的统一日志写入：不记 token、不计费，
+/// 来源明确为 `byok` 或 `cursor_official`，正文不落盘。
+#[allow(clippy::too_many_arguments)]
+pub fn record_feature_call(
+    db: &Database,
+    request_id: &str,
+    request_source: &str,
+    provider_id: &str,
+    feature: &str,
+    window_type: &str,
+    client_protocol: &str,
+    status_code: u16,
+    duration_ms: u64,
+) {
     let logger = UsageLogger::new(db);
     let usage = TokenUsage {
         input_tokens: 0,
@@ -135,7 +162,7 @@ pub fn record_official_passthrough(
     let success = (200..300).contains(&status_code);
     let log = RequestLog {
         request_id: format!("cursor:{request_id}"),
-        provider_id: "cursor-official".to_string(),
+        provider_id: provider_id.to_string(),
         app_type: CURSOR_APP_TYPE.to_string(),
         model: String::new(),
         request_model: String::new(),
@@ -148,25 +175,29 @@ pub fn record_official_passthrough(
         error_message: if success {
             None
         } else {
-            Some(format!("cursor_official status {status_code}"))
+            Some(format!("{request_source} status {status_code}"))
         },
         session_id: None,
-        provider_type: Some("cursor_official".to_string()),
-        is_streaming: true,
+        provider_type: Some(request_source.to_string()),
+        is_streaming: !matches!(feature, "checkpoint" | "mcp"),
         cost_multiplier: "1.0".to_string(),
         pricing_tier: None,
         cursor_meta: Some(CursorLogMeta {
-            request_source: "cursor_official".to_string(),
+            request_source: request_source.to_string(),
             feature: feature.to_string(),
             window_type: window_type.to_string(),
             upstream_protocol: None,
             client_protocol: Some(client_protocol.to_string()),
-            error_kind: if success { None } else { Some("upstream_error".to_string()) },
+            error_kind: if success {
+                None
+            } else {
+                Some("upstream_error".to_string())
+            },
             is_test: false,
         }),
     };
     if let Err(error) = logger.log_request(&log) {
-        log::warn!("[CursorGateway] 写入官方透传请求日志失败: {error}");
+        log::warn!("[CursorGateway] 写入功能路由日志失败: {error}");
     }
 }
 

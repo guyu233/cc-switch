@@ -115,7 +115,7 @@ impl AppState {
     }
 
     /// 运行时凭据：先查内存凭据表（由重建目录刷新），缺失时回落到数据库行。
-    fn resolve_api_key(&self, provider_id: &str) -> Option<String> {
+    pub(crate) fn resolve_api_key(&self, provider_id: &str) -> Option<String> {
         if let Some(credentials) = &self.injected_credentials {
             return credentials
                 .get(provider_id)
@@ -268,12 +268,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/aiserver.v1.BidiService/BidiAppend", post(bidi_append))
         .route("/agent.v1.AgentService/RunSSE", post(run_sse))
-        .fallback(forward)
+        .fallback(dispatch_fallback)
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(state)
 }
 
-fn proto_response(body: impl Into<Bytes>) -> Response<Body> {
+pub(crate) fn proto_response(body: impl Into<Bytes>) -> Response<Body> {
     let body = body.into();
     let length = body.len();
     let mut response = Response::new(Body::from(body));
@@ -903,6 +903,12 @@ fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Re
 
 // ---- 透传上游 ----
 
+async fn dispatch_fallback(
+    State(state): State<Arc<AppState>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    super::runtime::dispatch(&state, request).await
+}
 async fn forward(State(state): State<Arc<AppState>>, request: Request<Body>) -> Response<Body> {
     if state.account_enabled() {
         return account_intercept(&state, request).await;
@@ -979,7 +985,7 @@ fn buffered_to_response(upstream: BufferedResponse) -> Response<Body> {
     response
 }
 
-async fn forward_response(state: &AppState, request: Request<Body>) -> Response<Body> {
+pub(crate) async fn forward_response(state: &AppState, request: Request<Body>) -> Response<Body> {
     match forward_impl(state, request).await {
         Ok(response) => response,
         Err(error) => (StatusCode::BAD_GATEWAY, error.to_string()).into_response(),

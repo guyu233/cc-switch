@@ -14,6 +14,7 @@ pub mod config;
 pub mod features;
 pub mod compat;
 pub mod policy;
+pub mod runtime;
 pub mod diagnostics;
 pub mod migration;
 pub mod proto;
