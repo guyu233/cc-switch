@@ -119,6 +119,22 @@ pub mod aiserver {
         #[prost(bool, optional, tag = "28")]
         pub cli_sandbox_default_enabled: Option<bool>,
     }
+
+    /// `AiService/WriteGitCommitMessage` 请求子集：只要 diffs 和最近提交记录，
+    /// `explicit_context` / credentials 作为未知字段跳过。
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct WriteGitCommitMessageRequest {
+        #[prost(string, repeated, tag = "1")]
+        pub diffs: Vec<String>,
+        #[prost(string, repeated, tag = "2")]
+        pub previous_commit_messages: Vec<String>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct WriteGitCommitMessageResponse {
+        #[prost(string, tag = "1")]
+        pub commit_message: String,
+    }
 }
 
 pub mod agent {

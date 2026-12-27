@@ -73,3 +73,47 @@
 | 虚拟 token | 确定性假 JWT，三段式，第三段为字面量 `cursor-local-user`，无签名，exp 2099 年 | 无 | 待实现（Q11 选 B） |
 | 响应层 Ultra 伪装 | `server/src/cursor/services/account.rs` + `entitlement.rs`：仅对真实 Free 账号，按 token 哈希缓存 5 分钟，pro/ultra/business 透传 | 无拦截账号/用量/Stripe 接口的逻辑 | 待实现（Q11 选 B） |
 | 关闭接管还原 | 上游不还原 `state.vscdb`（`stop_proxy` 只还原 settings 与中继文件） | 不适用 | 上游缺口，不可照搬 |
+
+## 6. 对照 cursor-byok / crbyok 的复查（2026-12-27 补记）
+
+- 参考对象补上 `leookun/cursor-byok`（commit `31e9f5c`，clone 到 `%TEMP%\cursor-byok` 只读核对），与 `crbyok`（`0da7d40617`）逐目录比对。
+- **结论：本文 §1 的「核心接管链路对齐」只适用于最小文本/图片流式对话；计划第一阶段列出的完整 Agent 能力大部分尚未落地，不能算第一阶段完成。** 之前把策略模块/占位处理器当成已实现，表述过头。
+
+### 已落地（有本仓库代码与单测）
+
+| 项 | 证据 | 状态 |
+| --- | --- | --- |
+| 受管设置键/journal/三路还原/冲突保护/强制停用 | `settings.rs`、`takeover.rs`、`commands.rs` | 已落地并有单测 |
+| 本地 CA + HTTPS MITM + 系统信任回调 | `ca.rs`、`proxy.rs` | 已落地（Windows 单测；真机待验） |
+| 账号状态层（Q11 B：条件注入、journal 还原、响应层模拟） | `account.rs`、`account_response.rs` | 已落地（默认关闭、界面标注本地模拟） |
+| 多供应商存储/无密钥目录/双层启用/别名冲突/旧原型迁移 | `catalog.rs`、`services/provider/cursor_direct.rs`、`migration.rs` | 已落地主体；模型高级参数表单未暴露 |
+| 四协议适配器（OpenAI Chat/Responses、Anthropic、Gemini）文本/图片/思考/流式/用量/取消 | `adapters.rs`、`run.rs` | 文本流主链路已落地 |
+| Cursor 主页原生供应商模板、弹窗表单、设置单卡片 | `App.tsx`、`CursorProviderForm.tsx`、`CursorGatewaySettingsSection.tsx` | 已落地 |
+| 顶栏「接管 Cursor」按钮（与 Grok Build 模式栏同位） | `CursorTakeoverBar.tsx` | 已落地（2 个组件测试） |
+| 请求日志元数据/统一用量/测试隔离 | `usage.rs`、`services/usage_stats.rs`、`RequestDetailPanel.tsx` | 已落地 |
+| TAB 多节点失败转移与流式转发 | `runtime.rs::relay_tab` | 本轮补：保留鉴权头、5xx/401/403/404/429 换节点、流式回传 |
+| Commit 原生 proto | `runtime.rs::handle_commit`、`proto.rs::WriteGitCommitMessage*` | 本轮修：解码 `WriteGitCommitMessageRequest`、并发排空帧提取文本、返回 `WriteGitCommitMessageResponse` proto |
+
+### 仍缺失或仅占位（对照 cursor-byok / crbyok 源码）
+
+| 计划项 | 参考实现 | 本仓库现状 | 判定 |
+| --- | --- | --- | --- |
+| Cursor 系统提示词/工具定义编译 | cursor-byok `server/src/cursor/compile/*`、`prompting/*`；crbyok `cursor/conversation/*`、`tools/codec/*` | `run.rs::build_messages` 只拼 `SYSTEM_PROMPT` + 历史文本/图片，完全忽略 Cursor 下发的 system prompt、工具 schema、rules、MCP 定义 | **未实现（核心缺口）** |
+| 上游 tool_calls → Cursor 工具更新帧 | cursor-byok `tools/codec/*`、`tools/tool_call_dispatch/*`；crbyok `cursor/tools/tool_call_result/*` | 四协议适配器只解析文本/思考/用量/图片，不解析 tool_calls，也不发编辑/终端/搜索等工具调用更新 | **未实现（Agent 带工具不可用）** |
+| 工具本地执行与结果回灌 | cursor-byok `run/tool_round.rs`、`cursor/tools/runtime.rs`；crbyok `tools/tool_call_dispatch/*` | 无编辑/终端/搜索执行器，只有 `session.rs` 里的内存工具注册表 | **未实现** |
+| Checkpoint / 会话恢复 | cursor-byok `cursor/checkpoint/**`、`store/checkpoints.rs`；crbyok `cursor/checkpoint/**` | `session.rs` 只有内存摘要/检查点/压缩且未接 Cursor checkpoint proto；HTTP `checkpoint`/`mcp` 之前伪造空 proto 200，本轮改为官方透传并记录分类 | **未实现**（假成功已移除） |
+| MCP 动态工具协议 | cursor-byok `tools/tool_call_result/mcp*.rs`；crbyok `cursor/tools/tool_call_result/mcp*.rs` | 无 MCP 状态机/结果拼装；工具注册表未被协议调用 | **未实现** |
+| 长会话压缩/恢复/错误本地化 | cursor-byok `run/compaction.rs`、`cursor/conversation/*`；crbyok `cursor/conversation/**` | 仅 120 轮后内存切 checkpoint/压缩元数据，无真实上下文压缩与恢复链路 | **占位** |
+| 远程 Agent relay / Molten Connect 帧 | crbyok `crbyok` Molten relay（SSH/WSL/Connect 帧、请求 ID、取消级联） | `runtime.rs::handle_molten` 仅 HTTP POST 转发，支持并发/超时，无 Connect 帧、请求 ID 关联、取消级联、重连退避接线 | **部分/占位** |
+| 远程 Agent Host 请求 ID 关联/取消级联 | crbyok `server/src/api/cursor/proxy.rs` 等 | 无 | **未实现** |
+| 官方模型高级字段（variants/参数定义/官方模型显示范围） | cursor-byok `cursor/services/model_catalog.rs`；crbyok 同路径 | `server.rs` 只输出基础字段，无 parameter_definitions/variants/legacy_slugs/官方模型显示范围 | **部分** |
+| 模型行高级参数表单 | cursor-byok 模型设置页；crbyok `ProviderModelSettingsModal.tsx` | 原生 Cursor 表单当前只有 id/displayName/upstreamModel，未暴露上下文窗口/最大输出/推理强度/协议/Headers | **部分** |
+| 供应商/单模型/批量测试 | cursor-byok 批量测试；crbyok 测试面板 | 有 `test_request`/部分页面按钮；不是计划要求的完整测试矩阵 | **部分** |
+| TAB 健康探测/公共池鉴权与真机验证 | crbyok `services/tab.rs`、`api/cursor/proxy.rs` | 本轮补齐多节点失败转移与流式，但仍未做主动健康探测，公共节点需手工配置 | **部分** |
+| Free 账号双窗口 8 组真机验证 | 计划 §7 | 本机无第三方 Key/Free 账号验收记录，全部未测 | **未验证** |
+
+### 本轮修正的「假实现」
+
+1. `handle_commit` 之前把原始 protobuf 字节按可打印字符拼成 prompt，并把 `drive_local_run` 发出的 Cursor 帧当提交信息返回 JSON；现已按原生 `WriteGitCommitMessageRequest/Response` 编解码，且并发消费帧避免通道满死锁。
+2. `handle_local` 之前对任何路径含 checkpoint/mcp 的请求直接返回空 proto 200；现已删除该占位，改为官方透传并正确记录功能分类（真正的本地 checkpoint/MCP 仍未实现）。
+3. `relay_tab` 之前只尝试一个节点、只转发 Content-Type、整包缓冲响应；现已保留请求鉴权头、按 crbyok 失败状态切换节点、流式回传响应体。

@@ -5,14 +5,16 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::http::{header, HeaderValue, Request, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
+use prost::Message;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::adapters::ChatMessage;
 use super::features;
 use super::policy::{CommitConfig, MoltenRelay, TabMode, TabRelay};
+use super::proto::{self, aiserver, agent};
 use super::server::{forward_response, proto_response, AppState};
 
 fn default_tab() -> TabMode {
@@ -117,19 +119,34 @@ fn log_call(state: &AppState, meta: LogMeta<'_>, path: &str, status: u16, elapse
     }
 }
 
-/// fallback 分发：显式区分 TAB / Commit / checkpoint / MCP / Molten / 官方透传，
-/// 不把所有请求都当 Agent 对话。
+/// fallback 分发：显式区分 TAB / Commit / Molten / 官方透传；
+/// checkpoint/MCP 暂未实现 Cursor 原生状态机，按官方透传并记录分类，
+/// 不再返回伪造的空 proto 成功响应。
 pub async fn dispatch(state: &AppState, request: Request<Body>) -> Response {
+    let started = Instant::now();
     let path = request.uri().path().to_string();
     let feature = features::classify_feature(&path);
     let window = window_from_request(&request);
     match feature {
         "tab" => handle_tab(state, request, window).await,
         "commit" => handle_commit(state, request, window).await,
-        "checkpoint" | "mcp" if !path.to_ascii_lowercase().contains("molten") => {
-            handle_local(state, request, feature, window).await
-        }
         "molten" if MoltenRelay::allow(&path) => handle_molten(state, request, window).await,
+        "checkpoint" | "mcp" if !path.to_ascii_lowercase().contains("molten") => {
+            let response = forward_response(state, request).await;
+            log_call(
+                state,
+                LogMeta {
+                    request_source: "cursor_official",
+                    provider_id: "cursor-official",
+                    feature,
+                    window_type: &window,
+                },
+                &path,
+                response.status().as_u16(),
+                started.elapsed(),
+            );
+            response
+        }
         _ => forward_response(state, request).await,
     }
 }
@@ -170,6 +187,61 @@ async fn handle_tab(state: &AppState, request: Request<Body>, window: String) ->
     }
 }
 
+fn tab_failover_status(status: u16) -> bool {
+    status >= 500 || matches!(status, 401 | 403 | 404 | 429)
+}
+
+fn is_hop_by_hop(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "connection"
+            | "keep-alive"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+    )
+}
+
+fn tab_request_headers(headers: &HeaderMap) -> HeaderMap {
+    let mut cleaned = headers.clone();
+    for name in [
+        "host",
+        "content-length",
+        "x-server-upstream-url",
+        "connect-accept-encoding",
+    ] {
+        cleaned.remove(name);
+    }
+    let hop_names: Vec<_> = headers
+        .keys()
+        .filter(|name| is_hop_by_hop(name.as_str()))
+        .cloned()
+        .collect();
+    for name in hop_names {
+        cleaned.remove(&name);
+    }
+    cleaned
+}
+
+fn tab_stream_response(upstream: reqwest::Response) -> Response {
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
+    let headers = upstream.headers().clone();
+    let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
+    *response.status_mut() = status;
+    for (name, value) in headers.iter() {
+        if is_hop_by_hop(name.as_str()) || name.as_str().eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        if let Ok(name) = axum::http::HeaderName::from_bytes(name.as_str().as_bytes()) {
+            response.headers_mut().insert(name, value.clone());
+        }
+    }
+    response
+}
+
 async fn relay_tab(
     state: &AppState,
     request: Request<Body>,
@@ -183,70 +255,88 @@ async fn relay_tab(
         return (StatusCode::BAD_GATEWAY, "tab_no_configured_node").into_response();
     }
     let mut relay = TabRelay::new(nodes.clone(), timeout_ms);
-    let node = match relay.next_node(&nodes) {
+    let first = match relay.next_node(&nodes) {
         Ok(node) => node,
         Err(code) => return (StatusCode::BAD_GATEWAY, code).into_response(),
     };
+    // 同一轮按 sticky 首选开始，失败后依次尝试其余已配置节点；不静默回退官方直连。
+    let mut order = vec![first.clone()];
+    for node in &nodes {
+        if !order.contains(node) {
+            order.push(node.clone());
+        }
+    }
     let (parts, body) = request.into_parts();
+    let method: Method = parts.method;
+    let headers = tab_request_headers(&parts.headers);
     let bytes = match axum::body::to_bytes(body, 64 * 1024 * 1024).await {
         Ok(bytes) => bytes,
         Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
     };
-    let url = format!("{}{}", node.trim_end_matches('/'), path_with_query(&parts.uri));
-    let mut builder = state
-        .http
-        .post(&url)
-        .timeout(Duration::from_millis(timeout_ms))
-        .body(bytes);
-    if let Some(content_type) = parts.headers.get(header::CONTENT_TYPE) {
-        builder = builder.header(header::CONTENT_TYPE, content_type);
-    }
-    match builder.send().await {
-        Ok(upstream) => {
-            let status = upstream.status();
-            let content_type = upstream.headers().get(header::CONTENT_TYPE).cloned();
-            let data = upstream.bytes().await.unwrap_or_default();
-            log_call(
-                state,
-                LogMeta {
-                    request_source: "byok",
-                    provider_id: "cursor-tab",
-                    feature: "tab",
-                    window_type: &window,
-                },
-                &path,
-                status.as_u16(),
-                started.elapsed(),
-            );
-            let mut response = Response::new(Body::from(data));
-            *response.status_mut() =
-                StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::OK);
-            if let Some(ct) = content_type {
-                response.headers_mut().insert(header::CONTENT_TYPE, ct);
+    let query_path = path_with_query(&parts.uri);
+    let mut last_error: Option<String> = None;
+
+    for (index, node) in order.iter().enumerate() {
+        let is_last = index + 1 == order.len();
+        let url = format!("{}{}", node.trim_end_matches('/'), query_path);
+        let attempt = state
+            .http
+            .request(method.clone(), &url)
+            .timeout(Duration::from_millis(timeout_ms))
+            .headers(headers.clone())
+            .body(bytes.clone())
+            .send()
+            .await;
+        match attempt {
+            Ok(upstream) => {
+                let status = upstream.status();
+                if tab_failover_status(status.as_u16()) && !is_last {
+                    relay.mark_result(node, false);
+                    last_error = Some(format!("HTTP {}", status.as_u16()));
+                    continue;
+                }
+                relay.mark_result(node, !tab_failover_status(status.as_u16()));
+                log_call(
+                    state,
+                    LogMeta {
+                        request_source: "byok",
+                        provider_id: "cursor-tab",
+                        feature: "tab",
+                        window_type: &window,
+                    },
+                    &path,
+                    status.as_u16(),
+                    started.elapsed(),
+                );
+                return tab_stream_response(upstream);
             }
-            response
-        }
-        Err(error) => {
-            // 结构化失败原因，不静默回退官方直连。
-            log_call(
-                state,
-                LogMeta {
-                    request_source: "byok",
-                    provider_id: "cursor-tab",
-                    feature: "tab",
-                    window_type: &window,
-                },
-                &path,
-                502,
-                started.elapsed(),
-            );
-            (
-                StatusCode::BAD_GATEWAY,
-                format!("tab_relay_failed: {}", error.without_url()),
-            )
-                .into_response()
+            Err(error) => {
+                relay.mark_result(node, false);
+                last_error = Some(error.without_url().to_string());
+            }
         }
     }
+
+    log_call(
+        state,
+        LogMeta {
+            request_source: "byok",
+            provider_id: "cursor-tab",
+            feature: "tab",
+            window_type: &window,
+        },
+        &path,
+        502,
+        started.elapsed(),
+    );
+    (
+        StatusCode::BAD_GATEWAY,
+        format!(
+            "tab_relay_failed: {}",
+            last_error.unwrap_or_else(|| "no nodes attempted".into())
+        ),
+    )
+        .into_response()
 }
 
 fn path_with_query(uri: &axum::http::Uri) -> String {
@@ -256,18 +346,106 @@ fn path_with_query(uri: &axum::http::Uri) -> String {
     }
 }
 
-fn printable_body_summary(bytes: &[u8], limit: usize) -> String {
-    let text: String = bytes
-        .iter()
-        .map(|b| if (0x20..0x7f).contains(b) || *b == b'\n' { *b as char } else { ' ' })
-        .collect();
-    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(limit).collect()
+fn truncate_chars(text: &str, limit: usize) -> &str {
+    match text.char_indices().nth(limit) {
+        Some((index, _)) => &text[..index],
+        None => text,
+    }
 }
 
-/// Commit：独立 model/provider + prompt 语言；失效时报结构化错误，不静默替换。
+fn clean_commit_message(raw: &str) -> String {
+    let mut text = raw.trim();
+    if text.starts_with("```") {
+        if let Some(newline) = text.find('\n') {
+            text = &text[newline + 1..];
+        }
+        if let Some(end) = text.rfind("```") {
+            text = &text[..end];
+        }
+    }
+    text.trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string()
+}
+
+/// 从 `drive_local_run` 的 Connect 帧里取出文本增量；忽略思考/结束等其它帧。
+fn decode_text_delta_frame(frame: &[u8]) -> Option<String> {
+    if frame.len() < 5 || frame[0] != 0 {
+        return None;
+    }
+    let length = u32::from_be_bytes([frame[1], frame[2], frame[3], frame[4]]) as usize;
+    if length != frame.len() - 5 {
+        return None;
+    }
+    let message = agent::AgentServerMessage::decode(&frame[5..]).ok()?;
+    let agent::agent_server_message::Message::InteractionUpdate(update) = message.message?;
+    match update.message? {
+        agent::interaction_update::Message::TextDelta(delta) => Some(delta.text),
+        _ => None,
+    }
+}
+
+fn build_commit_messages(
+    request: &aiserver::WriteGitCommitMessageRequest,
+    language: &str,
+) -> Vec<ChatMessage> {
+    const DIFF_TOTAL_LIMIT: usize = 40_000;
+    const DIFF_SINGLE_LIMIT: usize = 16_000;
+    const PREVIOUS_COMMIT_LIMIT: usize = 12;
+
+    let mut user = String::new();
+    let previous = request
+        .previous_commit_messages
+        .iter()
+        .rev()
+        .take(PREVIOUS_COMMIT_LIMIT)
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>();
+    if !previous.is_empty() {
+        user.push_str("Recent commit messages:\n");
+        for line in previous {
+            user.push_str("- ");
+            user.push_str(line.trim());
+            user.push('\n');
+        }
+        user.push('\n');
+    }
+    user.push_str("Staged diffs:\n");
+    let mut used = 0usize;
+    for diff in &request.diffs {
+        if used >= DIFF_TOTAL_LIMIT {
+            break;
+        }
+        let remaining = DIFF_TOTAL_LIMIT - used;
+        let chunk = truncate_chars(diff, DIFF_SINGLE_LIMIT.min(remaining));
+        user.push_str(chunk);
+        user.push_str("\n\n");
+        used += chunk.len();
+    }
+    vec![
+        ChatMessage::text(
+            "system",
+            format!(
+                "You are a git commit message generator. Write only a concise commit message in {language}. Do not wrap it in quotes or code fences."
+            ),
+        ),
+        ChatMessage::text("user", user),
+    ]
+}
+
+/// Commit：把 `WriteGitCommitMessage` 的原生 protobuf 请求编译为独立模型调用，
+/// 返回 `WriteGitCommitMessageResponse` protobuf（不再把原始请求体当文本或返回 JSON）。
 async fn handle_commit(state: &AppState, request: Request<Body>, window: String) -> Response {
     let started = Instant::now();
     let path = request.uri().path().to_string();
+    let connect_timeout_ms = request
+        .headers()
+        .get("connect-timeout-ms")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
     let settings = FeatureSettings::load(&state.data_dir);
     let Some(commit) = settings.commit.as_ref() else {
         let response = forward_response(state, request).await;
@@ -329,18 +507,33 @@ async fn handle_commit(state: &AppState, request: Request<Body>, window: String)
         Ok(b) => b,
         Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
     };
-    let summary = printable_body_summary(&body, 12_000);
-    let messages = vec![
-        ChatMessage::text(
-            "system",
-            format!(
-                "You are a git commit message generator. Write the commit message in {}.",
-                commit.prompt_language
-            ),
-        ),
-        ChatMessage::text("user", format!("Generate a concise commit message for: {summary}")),
-    ];
+    let rpc_request = match proto::decode_unary::<aiserver::WriteGitCommitMessageRequest>(&body) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return (StatusCode::BAD_REQUEST, format!("commit_bad_request: {error}"))
+                .into_response()
+        }
+    };
+    if rpc_request.diffs.is_empty() {
+        return (StatusCode::BAD_REQUEST, "commit_diffs_required").into_response();
+    }
+    let messages = build_commit_messages(&rpc_request, &commit.prompt_language);
     let (tx, mut rx) = mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(64);
+    // 必须并发排空：主流程 await 期间不会读 rx，否则帧数超过通道容量时发送端会阻塞。
+    let collector = tokio::spawn(async move {
+        let mut text = String::new();
+        while let Some(item) = rx.recv().await {
+            let Ok(frame) = item else { continue };
+            if let Some(delta) = decode_text_delta_frame(&frame) {
+                text.push_str(&delta);
+                if text.len() > 40_000 {
+                    break;
+                }
+            }
+        }
+        text
+    });
+    let _ = connect_timeout_ms;
     let report = super::run::drive_local_run(
         &state.http,
         &provider,
@@ -350,16 +543,16 @@ async fn handle_commit(state: &AppState, request: Request<Body>, window: String)
         tx,
     )
     .await;
-    let mut collected = String::new();
-    while let Ok(item) = rx.try_recv() {
-        if let Ok(chunk) = item {
-            collected.push_str(&String::from_utf8_lossy(&chunk));
-            if collected.len() > 20_000 {
-                break;
-            }
-        }
-    }
-    let status = report.status_code();
+    let raw = collector.await.unwrap_or_default();
+    let commit_message = clean_commit_message(&raw);
+    let run_status = report.status_code();
+    let status = if run_status != 200 {
+        run_status
+    } else if commit_message.is_empty() {
+        502
+    } else {
+        200
+    };
     log_call(
         state,
         LogMeta {
@@ -372,40 +565,21 @@ async fn handle_commit(state: &AppState, request: Request<Body>, window: String)
         status,
         started.elapsed(),
     );
-    let payload = serde_json::json!({
-        "status": status,
-        "provider_id": provider.id,
-        "model_id": model.id,
-        "prompt_language": commit.prompt_language,
-        "upstream_protocol": report.outcome.as_ref().and_then(|o| o.upstream_protocol.clone()),
-        "commit_message": collected,
-    });
-    (StatusCode::OK, axum::Json(payload)).into_response()
-}
-
-/// checkpoint / MCP：固定本地处理（AlwaysLocal），返回空 proto 应答，不落盘正文。
-async fn handle_local(
-    state: &AppState,
-    request: Request<Body>,
-    feature: &str,
-    window: String,
-) -> Response {
-    let started = Instant::now();
-    let path = request.uri().path().to_string();
-    let response = proto_response(Vec::new());
-    log_call(
-        state,
-        LogMeta {
-            request_source: "byok",
-            provider_id: "cursor-local",
-            feature,
-            window_type: &window,
-        },
-        &path,
-        200,
-        started.elapsed(),
-    );
-    response
+    if status != 200 {
+        let detail = report
+            .error
+            .as_ref()
+            .map(|error| error.message.clone())
+            .unwrap_or_else(|| "commit generation returned no message".into());
+        return (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+            format!("commit_generation_failed: {detail}"),
+        )
+            .into_response();
+    }
+    proto_response(
+        aiserver::WriteGitCommitMessageResponse { commit_message }.encode_to_vec(),
+    )
 }
 
 /// Molten relay：仅白名单 RPC；本机无远端配置时透传，有远端地址时转发；
@@ -534,5 +708,58 @@ mod tests {
         std::fs::write(FeatureSettings::path(&dir), "{broken").unwrap();
         assert_eq!(FeatureSettings::load(&dir).tab, TabMode::Official);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commit_request_decodes_connect_unary_and_builds_prompt() {
+        let request = aiserver::WriteGitCommitMessageRequest {
+            diffs: vec!["diff --git a/a.rs b/a.rs\n+hello".into()],
+            previous_commit_messages: vec!["feat: previous".into()],
+        };
+        let framed = proto::encode_message(&request);
+        let decoded = proto::decode_unary::<aiserver::WriteGitCommitMessageRequest>(&framed)
+            .expect("decode commit request");
+        assert_eq!(decoded.diffs, request.diffs);
+        let messages = build_commit_messages(&decoded, "zh-CN");
+        assert_eq!(messages.len(), 2);
+        assert!(messages[0].text_content().contains("zh-CN"));
+        let user = messages[1].text_content();
+        assert!(user.contains("feat: previous"));
+        assert!(user.contains("+hello"));
+    }
+
+    #[test]
+    fn commit_response_frame_and_generated_text_are_cleaned() {
+        let raw = "  ```\nfeat: add cursor commit\n``` \n";
+        assert_eq!(clean_commit_message(raw), "feat: add cursor commit");
+        let frame = proto::encode_message(&agent::text_delta("feat: x"));
+        assert_eq!(decode_text_delta_frame(&frame).as_deref(), Some("feat: x"));
+        let thinking = proto::encode_message(&agent::thinking_delta("hidden"));
+        assert_eq!(decode_text_delta_frame(&thinking), None);
+        let response = aiserver::WriteGitCommitMessageResponse {
+            commit_message: "feat: x".into(),
+        };
+        let decoded =
+            aiserver::WriteGitCommitMessageResponse::decode(response.encode_to_vec().as_slice())
+                .unwrap();
+        assert_eq!(decoded.commit_message, "feat: x");
+    }
+
+    #[test]
+    fn tab_failover_status_and_headers() {
+        assert!(tab_failover_status(503));
+        assert!(tab_failover_status(429));
+        assert!(!tab_failover_status(200));
+        assert!(!tab_failover_status(400));
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("api2.cursor.sh"));
+        headers.insert("x-server-upstream-url", HeaderValue::from_static("https://x"));
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer secret"));
+        headers.insert("connection", HeaderValue::from_static("keep-alive"));
+        let cleaned = tab_request_headers(&headers);
+        assert!(cleaned.get(header::HOST).is_none());
+        assert!(cleaned.get("x-server-upstream-url").is_none());
+        assert!(cleaned.get("connection").is_none());
+        assert!(cleaned.get(header::AUTHORIZATION).is_some());
     }
 }
