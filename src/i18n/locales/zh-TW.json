@@ -5516,6 +5516,17 @@
     },
     "gateway": {
       "title": "本機代理"
+    },
+    "topbar": {
+      "label": "Cursor 本機代理",
+      "takeover": "接管 Cursor",
+      "takenOver": "已接管",
+      "notTakenOver": "未接管",
+      "help": "開啟後透過本機代理路由接管 Cursor；關閉時還原接管前的代理設定。",
+      "needSetup": "請先在「設定 → 應用程式設定 → Cursor」信任本機根憑證並新增至少一個模型。",
+      "disableTitle": "關閉接管 Cursor？",
+      "disableDescription": "關閉後會還原接管前的 Cursor 代理設定。確定關閉接管嗎？",
+      "disableConfirm": "關閉接管"
     }
   },
   "cursor": {

@@ -5516,6 +5516,17 @@
     },
     "gateway": {
       "title": "Lokaler Proxy"
+    },
+    "topbar": {
+      "label": "Cursor lokaler Proxy",
+      "takeover": "Cursor übernehmen",
+      "takenOver": "Übernommen",
+      "notTakenOver": "Nicht übernommen",
+      "help": "Wenn aktiv, wird Cursor über die lokale Proxy-Route übernommen. Beim Ausschalten werden die Proxy-Einstellungen von vor der Übernahme wiederhergestellt.",
+      "needSetup": "Bitte zuerst in Einstellungen → App-Konfiguration → Cursor das lokale Stammzertifikat vertrauen und mindestens ein Modell hinzufügen.",
+      "disableTitle": "Übernahme von Cursor beenden?",
+      "disableDescription": "Beim Ausschalten werden die Cursor-Proxy-Einstellungen von vor der Übernahme wiederhergestellt. Fortfahren?",
+      "disableConfirm": "Übernahme beenden"
     }
   },
   "cursor": {

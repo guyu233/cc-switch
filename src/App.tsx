@@ -183,6 +183,7 @@ const CursorGatewayPage = lazy(() =>
     default: m.CursorGatewayPage,
   })),
 );
+import { CursorTakeoverBar } from "@/components/cursor-gateway/CursorTakeoverBar";
 const SessionManagerPage = lazy(() =>
   import("@/components/sessions/SessionManagerPage").then((m) => ({
     default: m.SessionManagerPage,
@@ -1735,13 +1736,15 @@ function App() {
     }
 
     return (
-      <div
-        ref={providerScrollContainerRef}
-        id="main-content"
-        className="min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden px-6 pb-12 pt-4"
-      >
-        <div className="space-y-4">
-          <ProviderList
+      <>
+        {activeApp === "cursor" && <CursorTakeoverBar />}
+        <div
+          ref={providerScrollContainerRef}
+          id="main-content"
+          className="min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden px-6 pb-12 pt-4"
+        >
+          <div className="space-y-4">
+            <ProviderList
             {...listCallbacks}
             providers={providers}
             currentProviderId={currentProviderId}
@@ -1778,8 +1781,9 @@ function App() {
                   : undefined
             }
           />
+          </div>
         </div>
-      </div>
+      </>
     );
   };
 

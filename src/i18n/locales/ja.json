@@ -5516,6 +5516,17 @@
     },
     "gateway": {
       "title": "ローカルプロキシ"
+    },
+    "topbar": {
+      "label": "Cursor ローカルプロキシ",
+      "takeover": "Cursor を引き継ぐ",
+      "takenOver": "引き継ぎ中",
+      "notTakenOver": "未引き継ぎ",
+      "help": "オンにするとローカルプロキシ経由で Cursor を引き継ぎます。オフにすると引き継ぎ前のプロキシ設定に戻します。",
+      "needSetup": "先に「設定 → アプリ設定 → Cursor」でローカルルート証明書を信頼し、モデルを1つ以上追加してください。",
+      "disableTitle": "Cursor の引き継ぎを終了しますか？",
+      "disableDescription": "オフにすると引き継ぎ前の Cursor プロキシ設定に戻ります。続行しますか？",
+      "disableConfirm": "引き継ぎを終了"
     }
   },
   "cursor": {

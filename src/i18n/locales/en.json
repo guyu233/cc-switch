@@ -5553,6 +5553,17 @@
     "gateway": {
       "title": "Local proxy",
       "conflicts": "Pending settings: {{keys}}"
+    },
+    "topbar": {
+      "label": "Cursor local proxy",
+      "takeover": "Take over Cursor",
+      "takenOver": "Taken over",
+      "notTakenOver": "Not taken over",
+      "help": "When on, Cursor is taken over through the local proxy route. Turning it off restores the proxy settings from before takeover.",
+      "needSetup": "Trust the local root certificate and add at least one model in Settings → App Config → Cursor first.",
+      "disableTitle": "Stop taking over Cursor?",
+      "disableDescription": "Turning this off restores the Cursor proxy settings from before takeover. Continue?",
+      "disableConfirm": "Stop takeover"
     }
   },
   "cursor": {

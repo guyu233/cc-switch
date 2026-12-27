@@ -5516,6 +5516,17 @@
     },
     "gateway": {
       "title": "Yerel proxy"
+    },
+    "topbar": {
+      "label": "Cursor yerel proxy",
+      "takeover": "Cursor'ı devral",
+      "takenOver": "Devralındı",
+      "notTakenOver": "Devralınmadı",
+      "help": "Açıldığında Cursor yerel proxy rotası üzerinden devralınır. Kapatıldığında devralma öncesi proxy ayarları geri yüklenir.",
+      "needSetup": "Önce Ayarlar → Uygulama Yapılandırması → Cursor bölümünde yerel kök sertifikasına güvenin ve en az bir model ekleyin.",
+      "disableTitle": "Cursor devralmayı kapatılsın mı?",
+      "disableDescription": "Kapatıldığında Cursor proxy ayarları devralma öncesi haline döner. Devam edilsin mi?",
+      "disableConfirm": "Devralmayı kapat"
     }
   },
   "cursor": {

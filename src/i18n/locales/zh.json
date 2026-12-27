@@ -5553,6 +5553,17 @@
     "gateway": {
       "title": "本地代理",
       "conflicts": "待处理设置：{{keys}}"
+    },
+    "topbar": {
+      "label": "Cursor 本地代理",
+      "takeover": "接管 Cursor",
+      "takenOver": "已接管",
+      "notTakenOver": "未接管",
+      "help": "打开后通过本地代理路由接管 Cursor；关闭时恢复接管前的代理设置。",
+      "needSetup": "请先在「设置 → 应用配置 → Cursor」信任本地根证书并添加至少一个模型。",
+      "disableTitle": "关闭接管 Cursor？",
+      "disableDescription": "关闭后会恢复接管前的 Cursor 代理设置。确定关闭接管吗？",
+      "disableConfirm": "关闭接管"
     }
   },
   "cursor": {

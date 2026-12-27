@@ -5516,6 +5516,17 @@
     },
     "gateway": {
       "title": "로컬 프록시"
+    },
+    "topbar": {
+      "label": "Cursor 로컬 프록시",
+      "takeover": "Cursor 인수",
+      "takenOver": "인수됨",
+      "notTakenOver": "인수 안 됨",
+      "help": "켜면 로컬 프록시 라우트로 Cursor를 인수합니다. 끄면 인수 전 프록시 설정으로 복원합니다.",
+      "needSetup": "먼저 설정 → 앱 구성 → Cursor에서 로컬 루트 인증서를 신뢰하고 모델을 하나 이상 추가하세요.",
+      "disableTitle": "Cursor 인수를 종료할까요?",
+      "disableDescription": "끄면 인수 전 Cursor 프록시 설정으로 복원됩니다. 계속할까요?",
+      "disableConfirm": "인수 종료"
     }
   },
   "cursor": {
