@@ -5310,7 +5310,9 @@
       "editConnection": "연결 편집",
       "refreshCandidates": "후보 새로고침",
       "manualAdd": "수동 추가",
-      "deleteProvider": "공급자 삭제"
+      "deleteProvider": "공급자 삭제",
+      "batchTestAll": "Batch test all",
+      "batchTestProvider": "Batch test provider"
     },
     "status": {
       "connection": "현재 연결",
@@ -5496,7 +5498,12 @@
       "testOk": "모델 테스트 통과({{ms}}ms · 업스트림 {{protocol}})",
       "testFailed": "모델 테스트 실패: {{error}}",
       "selfCheckOk": "로컬 자가 점검 통과(모델 요청 없음)",
-      "selfCheckIssues": "자가 점검에서 문제 발견, 진단 기록을 확인하세요"
+      "selfCheckIssues": "자가 점검에서 문제 발견, 진단 기록을 확인하세요",
+      "batchEmpty": "No enabled models to test",
+      "batchOk": "Batch test passed {{passed}}/{{total}}",
+      "batchPartial": "Batch test: {{passed}} passed, {{failed}} failed ({{total}} total)",
+      "probeEmpty": "Not in public TAB mode; nothing to probe",
+      "probeDone": "TAB probe finished: {{ok}}/{{total}} reachable"
     },
     "migration": {
       "open": "마이그레이션 미리보기",
@@ -5527,6 +5534,32 @@
       "disableTitle": "Cursor 인수를 종료할까요?",
       "disableDescription": "끄면 인수 전 Cursor 프록시 설정으로 복원됩니다. 계속할까요?",
       "disableConfirm": "인수 종료"
+    },
+    "features": {
+      "title": "Feature routing",
+      "description": "Stored in features.json. Empty/disabled values fall back to official Cursor passthrough.",
+      "save": "Save settings",
+      "saved": "Feature routing saved",
+      "tabMode": "TAB mode",
+      "tabOfficial": "Official passthrough (default)",
+      "tabPublicPool": "Public pool relay",
+      "tabCustom": "Custom relay",
+      "nodesPlaceholder": "Node URLs, comma separated",
+      "commitEnable": "Enable local Commit model",
+      "commitProvider": "Provider ID",
+      "commitModel": "Model ID",
+      "moltenRemote": "Molten remote relay URL (empty = local passthrough)",
+      "maxConcurrency": "Max concurrency",
+      "timeoutMs": "Timeout (ms)",
+      "autoUpdate": "Keep auto-update (local routing does not disable it)",
+      "probe": "Probe public nodes",
+      "probing": "Probing…",
+      "probeOk": "reachable",
+      "probeFail": "unreachable"
+    },
+    "form": {
+      "advancedConnection": "Advanced connection",
+      "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
     }
   },
   "cursor": {
@@ -5547,7 +5580,39 @@
         "modelIdRequired": "모델 ID를 입력하세요.",
         "upstreamModelRequired": "업스트림 모델을 입력하세요.",
         "modelsRequired": "모델을 하나 이상 추가하세요.",
-        "modelIdDuplicate": "모델 ID는 중복될 수 없습니다."
+        "modelIdDuplicate": "모델 ID는 중복될 수 없습니다.",
+        "protocol": "업스트림 프로토콜",
+        "protocolHint": "모델 이름으로 추측하지 않고 연결 프로토콜을 명시적으로 선택합니다.",
+        "protocolOptions": {
+          "openai_chat": "OpenAI Chat Completions",
+          "openai_responses": "OpenAI Responses",
+          "anthropic_messages": "Anthropic Messages",
+          "gemini_native": "Gemini 네이티브"
+        },
+        "fullUrl": "전체 엔드포인트 URL(경로 추가 안 함)",
+        "fullUrlHint": "켜면 baseUrl을 전체 엔드포인트로 사용하며 프로토콜 경로를 추가하지 않습니다.",
+        "advanced": "고급 매개변수",
+        "advancedHint": "비어 있거나 기본값인 항목은 설정에 기록되지 않습니다.",
+        "notes": "메모",
+        "reasoningEffort": "추론 강도",
+        "contextWindow": "컨텍스트 창(Token)",
+        "maxOutputTokens": "최대 출력 Token",
+        "cap": {
+          "images": "이미지 지원",
+          "thinking": "사고 지원",
+          "tools": "도구 호출"
+        },
+        "inherit": "기본값 사용",
+        "supported": "지원",
+        "unsupported": "지원 안 함",
+        "positiveInteger": "양의 정수를 입력하세요",
+        "reasoningOptions": {
+          "low": "낮음",
+          "medium": "중간",
+          "high": "높음",
+          "xhigh": "매우 높음",
+          "max": "최대"
+        }
       }
     }
   }

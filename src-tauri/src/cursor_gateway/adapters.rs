@@ -1379,7 +1379,10 @@ pub struct ToolTurn {
 }
 
 fn frame_text(message: &agent::AgentServerMessage) -> Option<&str> {
-    let agent::agent_server_message::Message::InteractionUpdate(update) = message.message.as_ref()?;
+    let agent::agent_server_message::Message::InteractionUpdate(update) = message.message.as_ref()?
+    else {
+        return None;
+    };
     match update.message.as_ref()? {
         agent::interaction_update::Message::TextDelta(delta) => Some(delta.text.as_str()),
         _ => None,

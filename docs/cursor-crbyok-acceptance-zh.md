@@ -1,7 +1,7 @@
 # Cursor 接入实现 · 对照 crbyok 源码验收记录
 
 - 对照对象：`https://github.com/chuzhongyun/crbyok`（取证提交 `0da7d40617e3232a89cc639e5db53adacaf06717`，2026-12-26，clone 到本机临时目录只读检查）
-- 被验收实现：本仓库分支 `添加cursor/grokbuild客户端`，实现提交 `505ce9569`
+- 被验收实现：本仓库分支 `添加cursor/grokbuild客户端`（基线 `505ce9569` / `fb6de9a77`，2026-12-28 收口提交见 git log）
 - 日期：2026-12-27
 - 说明：本记录只陈述源码级事实（精确到 crbyok 文件路径或本仓库文件），不把源码对齐当作真机通过。
 
@@ -76,6 +76,8 @@
 
 ## 6. 对照 cursor-byok / crbyok 的复查（2026-12-27 补记）
 
+> 注：以下是 2026-12-27 时点的复查快照；其中多数缺口已在 §7 与 §8（2026-12-28 收口）补齐，最终状态以 §8 为准。
+
 - 参考对象补上 `leookun/cursor-byok`（commit `31e9f5c`，clone 到 `%TEMP%\cursor-byok` 只读核对），与 `crbyok`（`0da7d40617`）逐目录比对。
 - **结论：本文 §1 的「核心接管链路对齐」只适用于最小文本/图片流式对话；计划第一阶段列出的完整 Agent 能力大部分尚未落地，不能算第一阶段完成。** 之前把策略模块/占位处理器当成已实现，表述过头。
 
@@ -146,3 +148,61 @@
 
 - 后端：`cargo test --lib cursor_gateway -- --test-threads=8` → **87 passed / 0 failed / 1 ignored**（新增工具执行、四协议工具请求/解析、提示词编译相关单测）。
 - 前端：`pnpm typecheck` 通过；`vitest` Cursor 三组组件测试 **12 passed**（CursorProviderForm 3、CursorGatewayPage 7、CursorTakeoverBar 2）。
+
+## 8. 2026-12-28 收口补齐（对照 crbyok / cursor-byok 源码）
+
+### 8.1 原生 Cursor 工具帧与 checkpoint 状态帧
+
+- `proto.rs` 按 CRBYOK `protocols/cursor/agent_v1.proto` 字段号补齐：`ToolCall`（Read/Edit/Ls/Grep/Mcp 变体）及各 args/result、`ToolCallStartedUpdate`/`ToolCallCompletedUpdate`、`InteractionUpdate` tag 2/3、`AgentServerMessage` tag 2/5；并核对 `ConversationStateStructure` 字段 tag 1/3/4/5/6/8/10/13/17/18 与 CRBYOK 完全一致。
+- 新增 `tool_frames.rs`：本地文件工具输出转为 Cursor 原生结构化 ToolCall 开始/完成帧；MCP 工具使用原生 MCP 帧；含 2 个单测。
+- `run.rs::drive_local_run` 在工具执行前后发原生帧；回合结束通过 `proto::encode_raw_checkpoint_frame` 回传原始 `ConversationStateStructure` bytes，避免缩小 proto 重编码丢失 Cursor 未建模字段。
+
+### 8.2 MCP ExecServer 桥与长会话
+
+- `proto.rs` 手写 `ProtoValue/ProtoStruct/ProtoList`（google.protobuf.Value）、`ExecServerMessage`（McpArgs）/`ExecClientMessage`（McpResult）/`ExecServerControlMessage`；`AgentClientMessage` 增加 ExecClientMessage tag 2。
+- `server.rs::RunHub` 增加 followups 通道：`route_bidi` 将后续 BidiAppend 中的 ExecClientMessage 转给活跃本地会话；`run.rs::execute_mcp_tool` 发 ExecServerMessage 并等待客户端结果（180s 超时发 abort），把 success/error/rejected/permission_denied/not_found 转文本回灌模型。
+- `run.rs::tool_definitions_for` 合并本地文件工具（仅工作区存在时）与 Cursor 下发的 MCP 工具（解析 input_schema_json）。
+- 长会话：内存 `SessionStore` 记录真实最后一条用户文本与最终回复（截断），120 turns 自动 checkpoint + compact(40)；仍只在内存，不落盘/不写日志。
+
+### 8.3 模型高级参数与官方目录高级字段
+
+- `server.rs`：`AvailableModel` 增加 `parameter_definitions`（context 枚举 200k/356k/500k/800k/1m + 自定义、reasoning low/medium/high/xhigh/max、fast 布尔）、`variants`（context × effort(thinking 时) × fast 网格，含 display_name/default/legacy_slug/tooltip）、`legacy_slugs`、`model_picker_badges`、`context_token_limit`、`supports_max_mode/supports_non_max_mode`、`is_user_added`、`supports_sandboxing`、`vendor_name`、`named_model_section_index` 等。
+- `RequestedModel.parameters`（id/value，tag 3）在 `route_bidi` 应用：`reasoning` → `ModelConfig.reasoning_effort`，`context` → `model.context_window`。
+- `CursorProviderForm.tsx`：高级连接字段折叠（已有 protocol/fullUrl 时自动展开）；protocol 四选一、fullUrl 勾选；每模型“高级参数”折叠区（notes、reasoningEffort、contextWindow、maxOutputTokens、images/thinking/tools 三态）；保存时保留 raw 顶层与模型未知字段/entryId，默认 openai_chat/fullUrl=false 且原配置无对应字段时省略以保持旧 JSON 契约。
+- 8 个语言资源补齐 `cursor.gateway.form.*`、批量测试与 TAB 探测文案（缺失 features 块的语种回退英文文案）。
+
+### 8.4 单模型/批量测试与 TAB 主动健康探测
+
+- 后端 `cursor_catalog_batch_test`：按供应商或全部 Cursor 供应商遍历启用模型，逐个调用 `run_test_for_target` 写 `DiagnosticRecord("model_test")`（不进生产用量），返回 total/passed/failed；单模型 `cursor_catalog_test_model` 改为复用同一 helper。
+- `policy.rs`：内置公共 TAB 白名单 `PUBLIC_TAB_SERVICE_URLS`（3 个节点，对照 CRBYOK）；`TabRelay::public_pool` 仅接受内置白名单与用户节点交集；`TabState`（`cursor-gateway/tab-state.json`，只存健康状态）支持 sticky、失败计数、1s→60s 指数冷却、`order_nodes` 排序与探测写回。
+- `runtime.rs::handle_tab/relay_tab` 接入 TabState 与白名单；`probe_tab_nodes` 探测 `/health`（3s 超时）；`spawn_tab_health_probe` 接管期间每 300s 主动探测 PublicPool 节点；新增 Tauri 命令 `cursor_tab_probe`，设置页 TAB 区域提供“探测公共节点”按钮与逐节点可达/延迟显示。
+- 前端新增批量测试按钮（当前供应商/全部）与 `useBatchTestCursorModels`、`useProbeCursorTabNodes`。
+
+### 8.5 Molten Connect 帧级 relay
+
+- 新增 `molten.rs`（对照 CRBYOK `molten_relay.js` 的 Connect 帧处理，适配为 CCS 网关侧实现）：
+  - Connect 帧增量解码/编码 `[flags:u8][len:u32 BE][payload]`，拒绝压缩帧/保留位/超长/截断；解析 end-stream JSON `error`。
+  - 请求 ID 提取：`RunSSE/BidiStream/RunPoll` 取 BidiRequestId(1)；`BidiAppend` 取 BidiAppendRequest.request_id(2)→BidiRequestId(1)。
+  - `MoltenCallRegistry`：RunSSE/BidiStream 为 owner、BidiAppend 等为 follower；owner 断开或同 ID 新 owner 建立时通过 watch 通道级联取消同 ID 在途流，并拒绝后续 follower（499 `molten_canceled`）。
+- `runtime.rs::handle_molten`：远端配置时校验请求 Connect 帧（400 `molten_bad_frame`），按帧流式转发上游 Connect 响应（跨 chunk 拼帧并转发完整帧、检测 end-stream error）、一元响应限时读完；支持并发上限/白名单（沿用 MoltenRelay）、响应头超时、最多 3 次连接/429/5xx 重连退避、客户端断流即取消上游并记最终状态；默认不透传 authorization/cookie/host；日志仍走统一 usage 表。
+- **适配说明**：CCS 不修改 Molten 本地引擎包，因此没有 CRBYOK 的 `engine.cjs` 补丁安装/还原步骤；`MoltenRelay::verify_patch` 保留给远端版本握手语义，关闭接管无需还原引擎文件。失败时返回结构化错误，不会悄悄回退远端直连。
+
+### 8.6 本轮验证
+
+- 后端：`cargo test --lib cursor_gateway -- --test-threads=8` → **99 passed / 0 failed / 1 ignored**（新增 molten 协议/取消级联/帧流式 relay/TAB 状态与白名单/目录高级参数等单测）。
+- 前端：`pnpm typecheck` 通过；`vitest` Cursor 三组组件测试 **14 passed**（CursorProviderForm 5、CursorGatewayPage 7、CursorTakeoverBar 2），包含高级参数/未知字段保留/protocol+fullUrl 用例。
+
+### 8.7 真机验收项（本轮无代码待办）
+
+1. Windows 真实 Free 账号 + 第三方供应商 Key，在普通 IDE 与 Agents Window 双窗口完成四协议 8 组对话（流式/取消/重试/用量）。
+2. 六项高级能力真机验证：图片输入、多轮、推理强度、上下文窗口、最大输出 Token、缓存统计。
+3. 模型高级参数表单在真实 Cursor 中的参数切换效果（context/reasoning/fast 变体与 RequestedModel 回传）。
+4. 原生 Cursor 工具卡片（本地文件工具 + MCP ExecServer 桥）与原始 checkpoint 帧在多轮/长会话中的真实客户端表现。
+5. 默认 HTTP/2 经本地 MITM、首次启用/退出恢复/重启 Cursor/外部修改冲突/强制恢复端到端 UI 流程。
+6. TAB 公共节点探测与失败转移、Molten 远端 Agent Host relay 的真实环境验证（需要可用的公共/自定义 TAB 与远端 Agent Host 配置）。
+
+### 8.8 有意安全边界（非待办缺口）
+
+- 不提供无审批的 shell/终端执行工具：本地工具只开放工作区内 5 个文件工具；MCP 工具经 Cursor 客户端 ExecServer 通道由客户端执行与审批。
+- 不照搬 CRBYOK 的内嵌 prompt 资产/许可证受限内容；系统提示词由 CCS 自写并编译 custom_system_prompt + 项目 rules + 工作区信息。
+- 不将对话/checkpoint/工具正文/原始请求响应体落盘；仅存内存会话与统一用量元数据。

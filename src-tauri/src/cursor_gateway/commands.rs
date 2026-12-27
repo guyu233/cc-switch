@@ -719,24 +719,20 @@ fn resolve_test_target(
     Ok((provider_id.to_string(), settings, model))
 }
 
-#[tauri::command]
-pub async fn cursor_catalog_test_model(
-    state: State<'_, CursorGatewayState>,
-    request: CursorTestRequest,
+async fn run_test_for_target(
+    gateway: &CursorGateway,
+    provider_id: &str,
+    provider_name: &str,
+    settings: &StoredProviderSettings,
+    model: &ModelConfig,
 ) -> Result<CursorTestResult, String> {
-    let gateway = state.0.clone();
-    let (provider_id, settings, model) = resolve_test_target(&gateway, &request).map_err(err)?;
-    let db = gateway.db().map_err(err)?.clone();
-    let provider_name = load_cursor_provider(&db, &provider_id)
-        .map(|provider| provider.name)
-        .unwrap_or_else(|_| provider_id.clone());
     let http = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(err)?;
     let messages = adapters::test_messages();
-    let options = ModelOptions::from_model(&model);
+    let options = ModelOptions::from_model(model);
     let adapter_request = AdapterRequest {
         protocol: settings.protocol,
         base_url: &settings.base_url,
@@ -764,8 +760,8 @@ pub async fn cursor_catalog_test_model(
     };
     let usage = outcome.as_ref().ok();
     let mut record = DiagnosticRecord::new("model_test", &result);
-    record.provider_id = Some(provider_id.clone());
-    record.provider_name = Some(provider_name.clone());
+    record.provider_id = Some(provider_id.to_string());
+    record.provider_name = Some(provider_name.to_string());
     record.protocol = Some(settings.protocol.as_str().to_string());
     record.model_id = Some(model.id.clone());
     record.upstream_model = Some(model.upstream_model.clone());
@@ -804,13 +800,134 @@ pub async fn cursor_catalog_test_model(
         cache_creation_tokens: record.cache_creation_tokens,
         reasoning_tokens: record.reasoning_tokens,
         upstream_protocol: record.upstream_protocol.clone(),
-        provider_id,
-        provider_name,
+        provider_id: provider_id.to_string(),
+        provider_name: provider_name.to_string(),
         protocol: settings.protocol.as_str().to_string(),
         model_id: model.id.clone(),
         upstream_model: model.upstream_model.clone(),
         tested_at: chrono::Utc::now().to_rfc3339(),
     })
+}
+
+#[tauri::command]
+pub async fn cursor_catalog_test_model(
+    state: State<'_, CursorGatewayState>,
+    request: CursorTestRequest,
+) -> Result<CursorTestResult, String> {
+    let gateway = state.0.clone();
+    let (provider_id, settings, model) = resolve_test_target(&gateway, &request).map_err(err)?;
+    let db = gateway.db().map_err(err)?.clone();
+    let provider_name = load_cursor_provider(&db, &provider_id)
+        .map(|provider| provider.name)
+        .unwrap_or_else(|_| provider_id.clone());
+    run_test_for_target(&gateway, &provider_id, &provider_name, &settings, &model).await
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorBatchTestRequest {
+    /// 为空时测试全部 Cursor 供应商；填写时只测试该供应商的模型。
+    #[serde(default)]
+    pub provider_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorBatchTestResult {
+    pub results: Vec<CursorTestResult>,
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+}
+
+/// 批量测试：指定供应商的全部启用模型，或全部 Cursor 供应商的启用模型。
+#[tauri::command]
+pub async fn cursor_catalog_batch_test(
+    state: State<'_, CursorGatewayState>,
+    request: Option<CursorBatchTestRequest>,
+) -> Result<CursorBatchTestResult, String> {
+    let gateway = state.0.clone();
+    let request = request.unwrap_or_default();
+    let db = gateway.db().map_err(err)?;
+    let providers = db.get_all_providers(&AppType::Cursor).map_err(err)?;
+    let mut rows: Vec<_> = providers
+        .into_values()
+        .filter(|provider| {
+            request
+                .provider_id
+                .as_deref()
+                .is_none_or(|id| id == provider.id)
+        })
+        .collect();
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Some(provider_id) = request.provider_id.as_deref() {
+        if !rows.iter().any(|provider| provider.id == provider_id) {
+            return Err(format!("Cursor 供应商不存在：{provider_id}"));
+        }
+    }
+    let mut results = Vec::new();
+    for provider in rows {
+        let Ok(settings) = catalog::parse_settings(&provider.settings_config) else {
+            continue;
+        };
+        let models: Vec<ModelConfig> = settings
+            .models
+            .iter()
+            .filter(|model| model.enabled)
+            .cloned()
+            .collect();
+        for model in models {
+            let result =
+                run_test_for_target(&gateway, &provider.id, &provider.name, &settings, &model)
+                    .await?;
+            results.push(result);
+        }
+    }
+    let passed = results.iter().filter(|result| result.ok).count();
+    Ok(CursorBatchTestResult {
+        total: results.len(),
+        passed,
+        failed: results.len().saturating_sub(passed),
+        results,
+    })
+}
+
+// ---- TAB 公共节点主动健康探测 ----
+
+#[tauri::command]
+pub async fn cursor_tab_probe(
+    state: State<'_, CursorGatewayState>,
+) -> Result<Vec<super::runtime::TabProbeResult>, String> {
+    let data_dir = state.0.data_dir();
+    let settings = super::runtime::FeatureSettings::load(data_dir);
+    let nodes = match settings.tab {
+        super::policy::TabMode::PublicPool { nodes, .. } => {
+            if nodes.is_empty() {
+                super::policy::PUBLIC_TAB_SERVICE_URLS
+                    .iter()
+                    .map(|node| node.to_string())
+                    .collect::<Vec<_>>()
+            } else {
+                nodes
+                    .into_iter()
+                    .filter(|node| {
+                        super::policy::PUBLIC_TAB_SERVICE_URLS.contains(&node.as_str())
+                    })
+                    .collect::<Vec<_>>()
+            }
+        }
+        super::policy::TabMode::Custom { url } => vec![url],
+        super::policy::TabMode::Official => Vec::new(),
+    };
+    if nodes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(err)?;
+    Ok(super::runtime::probe_tab_nodes(&http, data_dir, &nodes).await)
 }
 
 // ---- 旧原型迁移 ----

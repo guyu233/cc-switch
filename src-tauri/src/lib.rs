@@ -2123,6 +2123,8 @@ pub fn run() {
             cursor_gateway::commands::cursor_catalog_delete_model,
             cursor_gateway::commands::cursor_catalog_discover,
             cursor_gateway::commands::cursor_catalog_test_model,
+            cursor_gateway::commands::cursor_catalog_batch_test,
+            cursor_gateway::commands::cursor_tab_probe,
             cursor_gateway::commands::cursor_gateway_migration_preview,
             cursor_gateway::commands::cursor_gateway_migration_apply,
             cursor_gateway::commands::cursor_gateway_migration_rollback,

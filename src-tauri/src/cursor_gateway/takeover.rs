@@ -561,6 +561,7 @@ impl CursorGateway {
             ));
         }
         let state = Arc::new(AppState::new(self.config())?);
+        super::runtime::spawn_tab_health_probe(state.clone());
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|error| AppError::Config(format!("bind Cursor gateway backend: {error}")))?;

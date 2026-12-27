@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form, FormLabel } from "@/components/ui/form";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
@@ -25,44 +25,196 @@ interface CursorModelRow {
   id: string;
   displayName: string;
   upstreamModel: string;
+  notes: string;
+  contextWindow: string;
+  maxOutputTokens: string;
+  reasoningEffort: string;
+  images: string;
+  thinking: string;
+  tools: string;
+  raw: Record<string, unknown>;
 }
 
 interface CursorSettings {
   baseUrl: string;
   apiKey: string;
+  protocol: string;
+  fullUrl: boolean;
   models: CursorModelRow[];
+  raw: Record<string, unknown>;
 }
+
+const PROTOCOL_OPTIONS = [
+  "openai_chat",
+  "openai_responses",
+  "anthropic_messages",
+  "gemini_native",
+] as const;
+
+const REASONING_OPTIONS = ["", "low", "medium", "high", "xhigh", "max"];
 
 const BASE_URL_FIELD = "cursor-base-url";
 const API_KEY_FIELD = "cursor-api-key";
+const PROTOCOL_FIELD = "cursor-protocol";
+const FULL_URL_FIELD = "cursor-full-url";
 const MODELS_FIELD = "cursor-models";
 const modelField = (index: number, key: keyof CursorModelRow) =>
   `cursor-model-${index}-${key}`;
 
 function emptyRow(): CursorModelRow {
-  return { id: "", displayName: "", upstreamModel: "" };
+  return {
+    id: "",
+    displayName: "",
+    upstreamModel: "",
+    notes: "",
+    contextWindow: "",
+    maxOutputTokens: "",
+    reasoningEffort: "",
+    images: "",
+    thinking: "",
+    tools: "",
+    raw: {},
+  };
+}
+
+function textOf(value: unknown): string {
+  return typeof value === "string"
+    ? value
+    : typeof value === "number"
+      ? String(value)
+      : "";
+}
+
+function capabilityOf(
+  capabilities: Record<string, unknown> | undefined,
+  key: string,
+): string {
+  const value = capabilities?.[key];
+  return typeof value === "boolean" ? String(value) : "";
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
  * 把供应商行的 `settingsConfig` 读成 Cursor 表单状态。模型 ID 是 Cursor 里看到的
- * 名字（全局唯一），上游模型名是发给供应商的真实模型名。
+ * 名字（全局唯一），上游模型名是发给供应商的真实模型名；未知字段保存在 raw 里原样写回。
  */
 function readSettings(
   settings: Record<string, unknown> | undefined,
 ): CursorSettings {
-  const text = (value: unknown) => (typeof value === "string" ? value : "");
-  const models = Array.isArray(settings?.models)
-    ? (settings.models as Array<Record<string, unknown>>).map((model) => ({
-        id: text(model?.id),
-        displayName: text(model?.displayName),
-        upstreamModel: text(model?.upstreamModel),
-      }))
+  const raw = isPlainObject(settings) ? settings : {};
+  const models = Array.isArray(raw.models)
+    ? (raw.models as Array<Record<string, unknown>>).map((model) => {
+        const value = isPlainObject(model) ? model : {};
+        const capabilities = isPlainObject(value.capabilities)
+          ? value.capabilities
+          : undefined;
+        return {
+          id: textOf(value.id),
+          displayName: textOf(value.displayName),
+          upstreamModel: textOf(value.upstreamModel),
+          notes: textOf(value.notes),
+          contextWindow: textOf(value.contextWindow),
+          maxOutputTokens: textOf(value.maxOutputTokens),
+          reasoningEffort: textOf(value.reasoningEffort),
+          images: capabilityOf(capabilities, "images"),
+          thinking: capabilityOf(capabilities, "thinking"),
+          tools: capabilityOf(capabilities, "tools"),
+          raw: value,
+        };
+      })
     : [];
   return {
-    baseUrl: text(settings?.baseUrl),
-    apiKey: text(settings?.apiKey),
+    baseUrl: textOf(raw.baseUrl),
+    apiKey: textOf(raw.apiKey),
+    protocol: textOf(raw.protocol) || "openai_chat",
+    fullUrl: raw.fullUrl === true,
     models: models.length > 0 ? models : [emptyRow()],
+    raw,
   };
+}
+
+function positiveIntegerOrError(
+  value: string,
+  errorMessage: string,
+): { value?: number; error?: string } {
+  const trimmed = value.trim();
+  if (!trimmed) return {};
+  if (!/^\d+$/.test(trimmed) || Number(trimmed) <= 0) {
+    return { error: errorMessage };
+  }
+  return { value: Number(trimmed) };
+}
+
+function buildSettingsPayload(input: {
+  rawSettings: Record<string, unknown>;
+  baseUrl: string;
+  apiKey: string;
+  protocol: string;
+  fullUrl: boolean;
+  models: CursorModelRow[];
+}): Record<string, unknown> {
+  const { rawSettings, baseUrl, apiKey, protocol, fullUrl, models } = input;
+  const settings: Record<string, unknown> = { ...rawSettings };
+  delete settings.models;
+  settings.baseUrl = baseUrl.trim();
+  settings.apiKey = apiKey.trim();
+  if (rawSettings.protocol !== undefined || protocol !== "openai_chat") {
+    settings.protocol = protocol;
+  }
+  if (rawSettings.fullUrl !== undefined || fullUrl) {
+    settings.fullUrl = fullUrl;
+  }
+  if (
+    rawSettings.schemaVersion !== undefined ||
+    protocol !== "openai_chat" ||
+    fullUrl
+  ) {
+    settings.schemaVersion = 2;
+  }
+  settings.models = models.map((row) => {
+    const out: Record<string, unknown> = { ...row.raw };
+    out.id = row.id.trim();
+    out.displayName = row.displayName.trim() || row.id.trim();
+    out.upstreamModel = row.upstreamModel.trim();
+
+    const syncString = (key: string, value: string) => {
+      if (value.trim()) out[key] = value.trim();
+      else delete out[key];
+    };
+    syncString("notes", row.notes);
+    syncString("reasoningEffort", row.reasoningEffort);
+
+    const contextWindow = row.contextWindow.trim();
+    if (contextWindow) out.contextWindow = Number(contextWindow);
+    else delete out.contextWindow;
+    const maxOutputTokens = row.maxOutputTokens.trim();
+    if (maxOutputTokens) out.maxOutputTokens = Number(maxOutputTokens);
+    else delete out.maxOutputTokens;
+
+    const rawCapabilities = isPlainObject(row.raw.capabilities)
+      ? row.raw.capabilities
+      : {};
+    const capabilities: Record<string, unknown> = { ...rawCapabilities };
+    for (const [key, value] of [
+      ["images", row.images],
+      ["thinking", row.thinking],
+      ["tools", row.tools],
+    ] as const) {
+      if (value === "true") capabilities[key] = true;
+      else if (value === "false") capabilities[key] = false;
+      else delete capabilities[key];
+    }
+    if (Object.keys(capabilities).length > 0) {
+      out.capabilities = capabilities;
+    } else {
+      delete out.capabilities;
+    }
+    return out;
+  });
+  return settings;
 }
 
 function isHttpUrl(value: string): boolean {
@@ -92,7 +244,16 @@ export function CursorProviderForm({
   const initial = readSettings(initialData?.settingsConfig);
   const [baseUrl, setBaseUrl] = useState(initial.baseUrl);
   const [apiKey, setApiKey] = useState(initial.apiKey);
+  const [protocol, setProtocol] = useState(initial.protocol);
+  const [fullUrl, setFullUrl] = useState(initial.fullUrl);
+  const [rawSettings] = useState<Record<string, unknown>>(initial.raw);
+  const [advancedConnectionOpen, setAdvancedConnectionOpen] = useState(
+    rawSettings.protocol !== undefined || rawSettings.fullUrl !== undefined,
+  );
   const [models, setModels] = useState<CursorModelRow[]>(initial.models);
+  const [expandedModels, setExpandedModels] = useState<Set<number>>(
+    () => new Set(),
+  );
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [attempted, setAttempted] = useState(false);
@@ -137,6 +298,18 @@ export function CursorProviderForm({
       return t("cursor.gateway.form.upstreamModelRequired");
     if (duplicateIds.has(row.id.trim()))
       return t("cursor.gateway.form.modelIdDuplicate");
+    if (
+      positiveIntegerOrError(
+        row.contextWindow,
+        t("cursor.gateway.form.positiveInteger"),
+      ).error ||
+      positiveIntegerOrError(
+        row.maxOutputTokens,
+        t("cursor.gateway.form.positiveInteger"),
+      ).error
+    ) {
+      return t("cursor.gateway.form.positiveInteger");
+    }
     return undefined;
   };
   const hasErrors = Boolean(
@@ -197,11 +370,29 @@ export function CursorProviderForm({
       const existing = new Set(kept.map((row) => row.id.trim()));
       const additions = add
         .filter((id) => !existing.has(id))
-        .map((id) => ({ id, displayName: id, upstreamModel: id }));
+        .map((id) => ({ ...emptyRow(), id, displayName: id, upstreamModel: id }));
       const next = [...kept, ...additions];
       return next.length > 0 ? next : [emptyRow()];
     });
   };
+
+  const toggleAdvanced = (index: number) => {
+    setExpandedModels((current) => {
+      const next = new Set(current);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  };
+
+  const settingsPreview = buildSettingsPayload({
+    rawSettings,
+    baseUrl,
+    apiKey,
+    protocol,
+    fullUrl,
+    models: filledModels,
+  });
 
   return (
     <Form {...form}>
@@ -216,15 +407,14 @@ export function CursorProviderForm({
           onSubmittingChange?.(true);
           setSubmitError("");
           try {
-            const settings = {
-              baseUrl: baseUrl.trim(),
-              apiKey: apiKey.trim(),
-              models: filledModels.map((row) => ({
-                id: row.id.trim(),
-                displayName: row.displayName.trim() || row.id.trim(),
-                upstreamModel: row.upstreamModel.trim(),
-              })),
-            };
+            const settings = buildSettingsPayload({
+              rawSettings,
+              baseUrl,
+              apiKey,
+              protocol,
+              fullUrl,
+              models: filledModels,
+            });
             await onSubmit({
               ...identity,
               name: identity.name.trim(),
@@ -276,6 +466,74 @@ export function CursorProviderForm({
             <p className="text-xs text-fg-2">
               {t("cursor.gateway.form.baseUrlHint")}
             </p>
+          </div>
+
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-1.5 text-xs text-fg-2"
+              aria-label={t("cursor.gateway.form.advancedConnection")}
+              aria-expanded={advancedConnectionOpen}
+              onClick={() => setAdvancedConnectionOpen((open) => !open)}
+            >
+              {advancedConnectionOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+              {t("cursor.gateway.form.advancedConnection")}
+            </Button>
+            {advancedConnectionOpen && (
+              <div className="space-y-2">
+                <p className="text-xs text-fg-2">
+                  {t("cursor.gateway.form.advancedConnectionHint")}
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <FormLabel htmlFor={PROTOCOL_FIELD}>
+                      {t("cursor.gateway.form.protocol")}
+                    </FormLabel>
+                    <select
+                      id={PROTOCOL_FIELD}
+                      value={protocol}
+                      onChange={(event) => setProtocol(event.target.value)}
+                      className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm"
+                    >
+                      {PROTOCOL_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {t(`cursor.gateway.form.protocolOptions.${option}`)}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-fg-2">
+                      {t("cursor.gateway.form.protocolHint")}
+                    </p>
+                  </div>
+                  <label
+                    htmlFor={FULL_URL_FIELD}
+                    className="flex cursor-pointer items-start gap-2 self-start rounded-md border border-border px-3 py-2.5 text-sm"
+                  >
+                    <input
+                      id={FULL_URL_FIELD}
+                      type="checkbox"
+                      checked={fullUrl}
+                      onChange={(event) => setFullUrl(event.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="block font-medium">
+                        {t("cursor.gateway.form.fullUrl")}
+                      </span>
+                      <span className="block text-xs text-fg-2">
+                        {t("cursor.gateway.form.fullUrlHint")}
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-3 border-l border-border pl-3">
@@ -379,6 +637,119 @@ export function CursorProviderForm({
                       field={firstErrorField}
                       message={show(error)}
                     />
+                    <div className="flex items-center justify-between gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-1.5 text-xs text-fg-2"
+                        aria-label={t("cursor.gateway.form.advanced")}
+                        aria-expanded={expandedModels.has(index)}
+                        onClick={() => toggleAdvanced(index)}
+                      >
+                        {expandedModels.has(index) ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        {t("cursor.gateway.form.advanced")}
+                      </Button>
+                      {expandedModels.has(index) && (
+                        <span className="text-xs text-fg-2">
+                          {t("cursor.gateway.form.advancedHint")}
+                        </span>
+                      )}
+                    </div>
+                    {expandedModels.has(index) && (
+                      <div className="grid gap-3 rounded-md border border-border bg-muted/30 p-3 sm:grid-cols-2">
+                        <label className="space-y-1 text-xs text-fg-2">
+                          <span>{t("cursor.gateway.form.notes")}</span>
+                          <ImeSafeInput
+                            aria-label={t("cursor.gateway.form.notes")}
+                            value={row.notes}
+                            onValueChange={(value) =>
+                              updateModel(index, "notes", value)
+                            }
+                          />
+                        </label>
+                        <label className="space-y-1 text-xs text-fg-2">
+                          <span>{t("cursor.gateway.form.reasoningEffort")}</span>
+                          <select
+                            aria-label={t("cursor.gateway.form.reasoningEffort")}
+                            value={row.reasoningEffort}
+                            onChange={(event) =>
+                              updateModel(
+                                index,
+                                "reasoningEffort",
+                                event.target.value,
+                              )
+                            }
+                            className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                          >
+                            {REASONING_OPTIONS.map((option) => (
+                              <option key={option} value={option}>
+                                {option
+                                  ? t(
+                                      `cursor.gateway.form.reasoningOptions.${option}`,
+                                    )
+                                  : t("cursor.gateway.form.inherit")}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="space-y-1 text-xs text-fg-2">
+                          <span>{t("cursor.gateway.form.contextWindow")}</span>
+                          <ImeSafeInput
+                            aria-label={t("cursor.gateway.form.contextWindow")}
+                            value={row.contextWindow}
+                            placeholder="200000"
+                            onValueChange={(value) =>
+                              updateModel(index, "contextWindow", value)
+                            }
+                          />
+                        </label>
+                        <label className="space-y-1 text-xs text-fg-2">
+                          <span>{t("cursor.gateway.form.maxOutputTokens")}</span>
+                          <ImeSafeInput
+                            aria-label={t("cursor.gateway.form.maxOutputTokens")}
+                            value={row.maxOutputTokens}
+                            placeholder="8192"
+                            onValueChange={(value) =>
+                              updateModel(index, "maxOutputTokens", value)
+                            }
+                          />
+                        </label>
+                        {(
+                          [
+                            ["images", "images"],
+                            ["thinking", "thinking"],
+                            ["tools", "tools"],
+                          ] as const
+                        ).map(([key, labelKey]) => (
+                          <label key={key} className="space-y-1 text-xs text-fg-2">
+                            <span>{t(`cursor.gateway.form.cap.${labelKey}`)}</span>
+                            <select
+                              aria-label={t(`cursor.gateway.form.cap.${labelKey}`)}
+                              value={row[key]}
+                              onChange={(event) =>
+                                updateModel(index, key, event.target.value)
+                              }
+                              className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                            >
+                              <option value="">
+                                {t("cursor.gateway.form.inherit")}
+                              </option>
+                              <option value="true">
+                                {t("cursor.gateway.form.supported")}
+                              </option>
+                              <option value="false">
+                                {t("cursor.gateway.form.unsupported")}
+                              </option>
+                            </select>
+                          </label>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -389,19 +760,7 @@ export function CursorProviderForm({
           <div className="space-y-2">
             <FormLabel>{t("provider.configJson")}</FormLabel>
             <JsonEditor
-              value={JSON.stringify(
-                {
-                  baseUrl: baseUrl.trim(),
-                  apiKey: apiKey.trim(),
-                  models: filledModels.map((row) => ({
-                    id: row.id.trim(),
-                    displayName: row.displayName.trim() || row.id.trim(),
-                    upstreamModel: row.upstreamModel.trim(),
-                  })),
-                },
-                null,
-                2,
-              )}
+              value={JSON.stringify(settingsPreview, null, 2)}
               onChange={() => {}}
               rows={3}
               showValidation={false}

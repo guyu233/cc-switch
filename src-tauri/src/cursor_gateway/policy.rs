@@ -2,12 +2,140 @@
 //! 不把所有 Cursor 请求都转换成 Agent 对话。此处实现纯策略与状态机，供 server 与
 //! 配置/UI 复用；正文一律不落盘。
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use super::features;
+
+/// 公共 TAB 中继白名单（与 CRBYOK 内置节点一致）；不在名单里的地址不会进入公共池。
+pub const PUBLIC_TAB_SERVICE_URLS: [&str; 3] = [
+    "https://tab.caped-bulky-8o.workers.dev",
+    "https://tab.1i.ccwu.cc",
+    "https://cr-tab.cznova.com",
+];
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabNodeHealth {
+    pub failures: u32,
+    pub last_latency_ms: Option<u64>,
+    pub checked_at_ms: u64,
+    pub cooldown_until_ms: u64,
+}
+
+impl TabNodeHealth {
+    pub fn is_cooling(&self, now: u64) -> bool {
+        self.cooldown_until_ms > now
+    }
+}
+
+/// TAB 节点健康与 sticky 状态（落盘在 `cursor-gateway/tab-state.json`，不含请求正文）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabState {
+    #[serde(default)]
+    pub sticky: Option<String>,
+    #[serde(default)]
+    pub nodes: BTreeMap<String, TabNodeHealth>,
+}
+
+impl TabState {
+    fn path(data_dir: &Path) -> PathBuf {
+        data_dir.join("cursor-gateway").join("tab-state.json")
+    }
+
+    pub fn load(data_dir: &Path) -> Self {
+        std::fs::read_to_string(Self::path(data_dir))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, data_dir: &Path) -> Result<(), String> {
+        let path = Self::path(data_dir);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let temp = path.with_extension("json.tmp");
+        let text = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
+        std::fs::write(&temp, text).map_err(|error| error.to_string())?;
+        std::fs::rename(&temp, &path).map_err(|error| error.to_string())
+    }
+
+    pub fn mark_success(&mut self, node: &str, latency_ms: u64) {
+        self.sticky = Some(node.to_string());
+        self.nodes.insert(
+            node.to_string(),
+            TabNodeHealth {
+                failures: 0,
+                last_latency_ms: Some(latency_ms),
+                checked_at_ms: now_ms(),
+                cooldown_until_ms: 0,
+            },
+        );
+    }
+
+    pub fn mark_failure(&mut self, node: &str) {
+        if self.sticky.as_deref() == Some(node) {
+            self.sticky = None;
+        }
+        let entry = self.nodes.entry(node.to_string()).or_default();
+        entry.failures = entry.failures.saturating_add(1);
+        entry.checked_at_ms = now_ms();
+        let cooldown = 1_000u64.saturating_mul(1u64 << (entry.failures - 1).min(6)).min(60_000);
+        entry.cooldown_until_ms = now_ms().saturating_add(cooldown);
+    }
+
+    pub fn mark_probe(&mut self, node: &str, reachable: bool, latency_ms: Option<u64>) {
+        if reachable {
+            let sticky = self.sticky.clone();
+            self.mark_success(node, latency_ms.unwrap_or(0));
+            self.sticky = sticky;
+        } else {
+            self.mark_failure(node);
+        }
+    }
+
+    /// 选择顺序：sticky > 健康节点 > 冷却中的节点；冷却节点仍保留为最后兜底。
+    pub fn order_nodes(&self, nodes: &[String]) -> Vec<String> {
+        let now = now_ms();
+        let mut ordered: Vec<&String> = nodes.iter().collect();
+        ordered.sort_by_key(|node| {
+            let health = self.nodes.get(*node);
+            let sticky_rank = if self.sticky.as_deref() == Some(node.as_str()) {
+                0
+            } else {
+                1
+            };
+            let cooling_rank = if health.is_some_and(|item| item.is_cooling(now)) {
+                2
+            } else {
+                0
+            };
+            let failures = health.map(|item| item.failures).unwrap_or(0);
+            (sticky_rank, cooling_rank, failures)
+        });
+        ordered.into_iter().cloned().collect()
+    }
+
+    pub fn is_cooling(&self, node: &str) -> bool {
+        self.nodes
+            .get(node)
+            .is_some_and(|health| health.is_cooling(now_ms()))
+    }
+}
 
 /// 顶层路由决定：显式列出 AlwaysLocal / TAB / Commit / 官方透传 / BYOK，禁止隐式换供应商。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +182,16 @@ pub struct TabRelay {
 impl TabRelay {
     pub fn new(allowlist: Vec<String>, timeout_ms: u64) -> Self {
         Self { allowlist, timeout_ms, sticky: None, node_cursor: 0 }
+    }
+
+    /// 公共池只接受内置白名单节点（与用户勾选集合取交集）。
+    pub fn public_pool(nodes: Vec<String>, timeout_ms: u64) -> Self {
+        let allowed = PUBLIC_TAB_SERVICE_URLS
+            .iter()
+            .map(|value| value.to_string())
+            .filter(|url| nodes.is_empty() || nodes.iter().any(|node| node == url))
+            .collect();
+        Self::new(allowed, timeout_ms)
     }
 
     /// 按 sticky 优先、轮转次之选择下一个节点；全部不在白名单时拒绝（不静默回退官方）。
@@ -247,6 +385,75 @@ mod tests {
             Err(MoltenError::PatchMismatch)
         );
         assert!(MoltenRelay::verify_patch("1", "1", "1").is_ok());
+    }
+
+    #[test]
+    fn tab_state_orders_sticky_then_healthy_then_cooling_and_round_trips() {
+        let dir = std::env::temp_dir().join(format!("cc-switch-tab-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = "https://a.example".to_string();
+        let b = "https://b.example".to_string();
+        let c = "https://c.example".to_string();
+        let mut state = TabState::default();
+        state.sticky = Some(b.clone());
+        state.nodes.insert(
+            a.clone(),
+            TabNodeHealth {
+                failures: 0,
+                last_latency_ms: Some(100),
+                checked_at_ms: 0,
+                cooldown_until_ms: 0,
+            },
+        );
+        state.nodes.insert(
+            b.clone(),
+            TabNodeHealth {
+                failures: 2,
+                last_latency_ms: Some(200),
+                checked_at_ms: 0,
+                cooldown_until_ms: 0,
+            },
+        );
+        state.nodes.insert(
+            c.clone(),
+            TabNodeHealth {
+                failures: 3,
+                last_latency_ms: None,
+                checked_at_ms: 0,
+                cooldown_until_ms: now_ms() + 60_000,
+            },
+        );
+        let ordered = state.order_nodes(&[a.clone(), b.clone(), c.clone()]);
+        assert_eq!(ordered, vec![b.clone(), a.clone(), c.clone()]);
+        state.save(&dir).unwrap();
+        let loaded = TabState::load(&dir);
+        assert_eq!(loaded.sticky.as_deref(), Some(b.as_str()));
+        assert!(loaded.is_cooling(&c));
+        assert!(!loaded.is_cooling(&a));
+        state.mark_success(&a, 42);
+        assert_eq!(state.sticky.as_deref(), Some(a.as_str()));
+        assert_eq!(state.nodes[&a].failures, 0);
+        state.mark_failure(&a);
+        assert_eq!(state.sticky, None);
+        assert_eq!(state.nodes[&a].failures, 1);
+        assert!(state.is_cooling(&a));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn public_tab_pool_only_accepts_builtin_allowlist() {
+        let relay = TabRelay::public_pool(Vec::new(), 3_000);
+        assert_eq!(relay.allowlist.len(), PUBLIC_TAB_SERVICE_URLS.len());
+        let relay = TabRelay::public_pool(
+            vec![
+                PUBLIC_TAB_SERVICE_URLS[0].to_string(),
+                "https://evil.example".to_string(),
+            ],
+            3_000,
+        );
+        assert_eq!(relay.allowlist, vec![PUBLIC_TAB_SERVICE_URLS[0].to_string()]);
+        let relay = TabRelay::public_pool(vec!["https://evil.example".to_string()], 3_000);
+        assert!(relay.allowlist.is_empty());
     }
 
     #[test]

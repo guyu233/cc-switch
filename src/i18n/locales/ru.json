@@ -5310,7 +5310,9 @@
       "editConnection": "Изменить подключение",
       "refreshCandidates": "Обновить кандидатов",
       "manualAdd": "Добавить вручную",
-      "deleteProvider": "Удалить провайдера"
+      "deleteProvider": "Удалить провайдера",
+      "batchTestAll": "Batch test all",
+      "batchTestProvider": "Batch test provider"
     },
     "status": {
       "connection": "Текущее подключение",
@@ -5496,7 +5498,12 @@
       "testOk": "Тест модели пройден ({{ms}} мс · upstream {{protocol}})",
       "testFailed": "Тест модели не пройден: {{error}}",
       "selfCheckOk": "Локальная самопроверка пройдена (запрос к модели не выполнялся)",
-      "selfCheckIssues": "Самопроверка нашла проблемы; смотрите диагностику"
+      "selfCheckIssues": "Самопроверка нашла проблемы; смотрите диагностику",
+      "batchEmpty": "No enabled models to test",
+      "batchOk": "Batch test passed {{passed}}/{{total}}",
+      "batchPartial": "Batch test: {{passed}} passed, {{failed}} failed ({{total}} total)",
+      "probeEmpty": "Not in public TAB mode; nothing to probe",
+      "probeDone": "TAB probe finished: {{ok}}/{{total}} reachable"
     },
     "migration": {
       "open": "Просмотр миграции",
@@ -5527,6 +5534,32 @@
       "disableTitle": "Завершить перехват Cursor?",
       "disableDescription": "При выключении восстановятся настройки прокси Cursor до перехвата. Продолжить?",
       "disableConfirm": "Завершить перехват"
+    },
+    "features": {
+      "title": "Feature routing",
+      "description": "Stored in features.json. Empty/disabled values fall back to official Cursor passthrough.",
+      "save": "Save settings",
+      "saved": "Feature routing saved",
+      "tabMode": "TAB mode",
+      "tabOfficial": "Official passthrough (default)",
+      "tabPublicPool": "Public pool relay",
+      "tabCustom": "Custom relay",
+      "nodesPlaceholder": "Node URLs, comma separated",
+      "commitEnable": "Enable local Commit model",
+      "commitProvider": "Provider ID",
+      "commitModel": "Model ID",
+      "moltenRemote": "Molten remote relay URL (empty = local passthrough)",
+      "maxConcurrency": "Max concurrency",
+      "timeoutMs": "Timeout (ms)",
+      "autoUpdate": "Keep auto-update (local routing does not disable it)",
+      "probe": "Probe public nodes",
+      "probing": "Probing…",
+      "probeOk": "reachable",
+      "probeFail": "unreachable"
+    },
+    "form": {
+      "advancedConnection": "Advanced connection",
+      "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
     }
   },
   "cursor": {
@@ -5547,7 +5580,39 @@
         "modelIdRequired": "Введите ID модели.",
         "upstreamModelRequired": "Введите исходную модель.",
         "modelsRequired": "Добавьте хотя бы одну модель.",
-        "modelIdDuplicate": "ID моделей не должны повторяться."
+        "modelIdDuplicate": "ID моделей не должны повторяться.",
+        "protocol": "Протокол провайдера",
+        "protocolHint": "Протокол выбирается явно и не угадывается по имени модели.",
+        "protocolOptions": {
+          "openai_chat": "OpenAI Chat Completions",
+          "openai_responses": "OpenAI Responses",
+          "anthropic_messages": "Anthropic Messages",
+          "gemini_native": "Gemini (нативный)"
+        },
+        "fullUrl": "Полный URL эндпоинта (без добавления пути)",
+        "fullUrlHint": "Если включено, baseUrl используется как готовый эндпоинт без добавления пути протокола.",
+        "advanced": "Дополнительные параметры",
+        "advancedHint": "Пустые или унаследованные поля не записываются в конфигурацию.",
+        "notes": "Заметки",
+        "reasoningEffort": "Усилие рассуждения",
+        "contextWindow": "Окно контекста (токены)",
+        "maxOutputTokens": "Макс. токенов ответа",
+        "cap": {
+          "images": "Поддержка изображений",
+          "thinking": "Поддержка рассуждений",
+          "tools": "Вызов инструментов"
+        },
+        "inherit": "По умолчанию",
+        "supported": "Поддерживается",
+        "unsupported": "Не поддерживается",
+        "positiveInteger": "Введите положительное целое число",
+        "reasoningOptions": {
+          "low": "Низкое",
+          "medium": "Среднее",
+          "high": "Высокое",
+          "xhigh": "Очень высокое",
+          "max": "Максимальное"
+        }
       }
     }
   }

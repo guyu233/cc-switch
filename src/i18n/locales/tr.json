@@ -5310,7 +5310,9 @@
       "editConnection": "Bağlantıyı düzenle",
       "refreshCandidates": "Adayları yenile",
       "manualAdd": "Elle ekle",
-      "deleteProvider": "Sağlayıcıyı sil"
+      "deleteProvider": "Sağlayıcıyı sil",
+      "batchTestAll": "Batch test all",
+      "batchTestProvider": "Batch test provider"
     },
     "status": {
       "connection": "Geçerli bağlantı",
@@ -5496,7 +5498,12 @@
       "testOk": "Model testi geçti ({{ms}}ms · üst akış {{protocol}})",
       "testFailed": "Model testi başarısız: {{error}}",
       "selfCheckOk": "Yerel öz denetim geçti (model isteği yapılmadı)",
-      "selfCheckIssues": "Öz denetim sorun buldu; tanılamaya bakın"
+      "selfCheckIssues": "Öz denetim sorun buldu; tanılamaya bakın",
+      "batchEmpty": "No enabled models to test",
+      "batchOk": "Batch test passed {{passed}}/{{total}}",
+      "batchPartial": "Batch test: {{passed}} passed, {{failed}} failed ({{total}} total)",
+      "probeEmpty": "Not in public TAB mode; nothing to probe",
+      "probeDone": "TAB probe finished: {{ok}}/{{total}} reachable"
     },
     "migration": {
       "open": "Geçişi önizle",
@@ -5527,6 +5534,32 @@
       "disableTitle": "Cursor devralmayı kapatılsın mı?",
       "disableDescription": "Kapatıldığında Cursor proxy ayarları devralma öncesi haline döner. Devam edilsin mi?",
       "disableConfirm": "Devralmayı kapat"
+    },
+    "features": {
+      "title": "Feature routing",
+      "description": "Stored in features.json. Empty/disabled values fall back to official Cursor passthrough.",
+      "save": "Save settings",
+      "saved": "Feature routing saved",
+      "tabMode": "TAB mode",
+      "tabOfficial": "Official passthrough (default)",
+      "tabPublicPool": "Public pool relay",
+      "tabCustom": "Custom relay",
+      "nodesPlaceholder": "Node URLs, comma separated",
+      "commitEnable": "Enable local Commit model",
+      "commitProvider": "Provider ID",
+      "commitModel": "Model ID",
+      "moltenRemote": "Molten remote relay URL (empty = local passthrough)",
+      "maxConcurrency": "Max concurrency",
+      "timeoutMs": "Timeout (ms)",
+      "autoUpdate": "Keep auto-update (local routing does not disable it)",
+      "probe": "Probe public nodes",
+      "probing": "Probing…",
+      "probeOk": "reachable",
+      "probeFail": "unreachable"
+    },
+    "form": {
+      "advancedConnection": "Advanced connection",
+      "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
     }
   },
   "cursor": {
@@ -5547,7 +5580,39 @@
         "modelIdRequired": "Bir model kimliği girin.",
         "upstreamModelRequired": "Üst kaynak modeli girin.",
         "modelsRequired": "En az bir model ekleyin.",
-        "modelIdDuplicate": "Model kimlikleri benzersiz olmalıdır."
+        "modelIdDuplicate": "Model kimlikleri benzersiz olmalıdır.",
+        "protocol": "Üst kaynak protokolü",
+        "protocolHint": "Protokol model adından tahmin edilmez, açıkça seçilir.",
+        "protocolOptions": {
+          "openai_chat": "OpenAI Chat Completions",
+          "openai_responses": "OpenAI Responses",
+          "anthropic_messages": "Anthropic Messages",
+          "gemini_native": "Gemini yerel"
+        },
+        "fullUrl": "Tam uç nokta URL'si (yol eklenmez)",
+        "fullUrlHint": "Açıkken baseUrl tam uç nokta olarak kullanılır ve protokol yolu eklenmez.",
+        "advanced": "Gelişmiş parametreler",
+        "advancedHint": "Boş veya varsayılan bırakılan alanlar yapılandırmaya yazılmaz.",
+        "notes": "Notlar",
+        "reasoningEffort": "Akıl yürütme düzeyi",
+        "contextWindow": "Bağlam penceresi (Token)",
+        "maxOutputTokens": "Maks. çıktı Token",
+        "cap": {
+          "images": "Görsel desteği",
+          "thinking": "Düşünme desteği",
+          "tools": "Araç çağırma"
+        },
+        "inherit": "Varsayılanı kullan",
+        "supported": "Destekleniyor",
+        "unsupported": "Desteklenmiyor",
+        "positiveInteger": "Pozitif bir tam sayı girin",
+        "reasoningOptions": {
+          "low": "Düşük",
+          "medium": "Orta",
+          "high": "Yüksek",
+          "xhigh": "Çok yüksek",
+          "max": "Maksimum"
+        }
       }
     }
   }

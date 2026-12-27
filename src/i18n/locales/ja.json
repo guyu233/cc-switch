@@ -5310,7 +5310,9 @@
       "editConnection": "接続を編集",
       "refreshCandidates": "候補を更新",
       "manualAdd": "手動で追加",
-      "deleteProvider": "プロバイダーを削除"
+      "deleteProvider": "プロバイダーを削除",
+      "batchTestAll": "Batch test all",
+      "batchTestProvider": "Batch test provider"
     },
     "status": {
       "connection": "現在の接続",
@@ -5496,7 +5498,12 @@
       "testOk": "モデルテスト成功（{{ms}}ms · 上流 {{protocol}}）",
       "testFailed": "モデルテスト失敗：{{error}}",
       "selfCheckOk": "ローカル自己診断に合格（モデルリクエストなし）",
-      "selfCheckIssues": "自己診断で問題を検出しました。診断記録を確認してください"
+      "selfCheckIssues": "自己診断で問題を検出しました。診断記録を確認してください",
+      "batchEmpty": "No enabled models to test",
+      "batchOk": "Batch test passed {{passed}}/{{total}}",
+      "batchPartial": "Batch test: {{passed}} passed, {{failed}} failed ({{total}} total)",
+      "probeEmpty": "Not in public TAB mode; nothing to probe",
+      "probeDone": "TAB probe finished: {{ok}}/{{total}} reachable"
     },
     "migration": {
       "open": "移行をプレビュー",
@@ -5527,6 +5534,32 @@
       "disableTitle": "Cursor の引き継ぎを終了しますか？",
       "disableDescription": "オフにすると引き継ぎ前の Cursor プロキシ設定に戻ります。続行しますか？",
       "disableConfirm": "引き継ぎを終了"
+    },
+    "features": {
+      "title": "Feature routing",
+      "description": "Stored in features.json. Empty/disabled values fall back to official Cursor passthrough.",
+      "save": "Save settings",
+      "saved": "Feature routing saved",
+      "tabMode": "TAB mode",
+      "tabOfficial": "Official passthrough (default)",
+      "tabPublicPool": "Public pool relay",
+      "tabCustom": "Custom relay",
+      "nodesPlaceholder": "Node URLs, comma separated",
+      "commitEnable": "Enable local Commit model",
+      "commitProvider": "Provider ID",
+      "commitModel": "Model ID",
+      "moltenRemote": "Molten remote relay URL (empty = local passthrough)",
+      "maxConcurrency": "Max concurrency",
+      "timeoutMs": "Timeout (ms)",
+      "autoUpdate": "Keep auto-update (local routing does not disable it)",
+      "probe": "Probe public nodes",
+      "probing": "Probing…",
+      "probeOk": "reachable",
+      "probeFail": "unreachable"
+    },
+    "form": {
+      "advancedConnection": "Advanced connection",
+      "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
     }
   },
   "cursor": {
@@ -5547,7 +5580,39 @@
         "modelIdRequired": "モデル ID を入力してください。",
         "upstreamModelRequired": "アップストリームモデルを入力してください。",
         "modelsRequired": "モデルを少なくとも 1 つ追加してください。",
-        "modelIdDuplicate": "モデル ID は重複できません。"
+        "modelIdDuplicate": "モデル ID は重複できません。",
+        "protocol": "上流プロトコル",
+        "protocolHint": "モデル名から推測せず、接続プロトコルを明示的に選択します。",
+        "protocolOptions": {
+          "openai_chat": "OpenAI Chat Completions",
+          "openai_responses": "OpenAI Responses",
+          "anthropic_messages": "Anthropic Messages",
+          "gemini_native": "Gemini ネイティブ"
+        },
+        "fullUrl": "完全なエンドポイント URL（パスを追加しない）",
+        "fullUrlHint": "有効にすると、baseUrl を完全なエンドポイントとして扱い、プロトコルパスを追加しません。",
+        "advanced": "詳細パラメータ",
+        "advancedHint": "空欄または既定値の項目は設定に書き込まれません。",
+        "notes": "メモ",
+        "reasoningEffort": "推論の強さ",
+        "contextWindow": "コンテキストウィンドウ（Token）",
+        "maxOutputTokens": "最大出力 Token",
+        "cap": {
+          "images": "画像対応",
+          "thinking": "思考対応",
+          "tools": "ツール呼び出し"
+        },
+        "inherit": "既定を使用",
+        "supported": "対応",
+        "unsupported": "非対応",
+        "positiveInteger": "正の整数を入力してください",
+        "reasoningOptions": {
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "xhigh": "超高",
+          "max": "最大"
+        }
       }
     }
   }

@@ -5315,7 +5315,9 @@
       "editConnection": "Edit connection",
       "refreshCandidates": "Refresh candidates",
       "manualAdd": "Add manually",
-      "deleteProvider": "Delete provider"
+      "deleteProvider": "Delete provider",
+      "batchTestAll": "Batch test all",
+      "batchTestProvider": "Batch test provider"
     },
     "status": {
       "connection": "Current connection",
@@ -5501,7 +5503,12 @@
       "testOk": "Model test passed ({{ms}}ms · upstream {{protocol}})",
       "testFailed": "Model test failed: {{error}}",
       "selfCheckOk": "Local self-check passed (no model request made)",
-      "selfCheckIssues": "Self-check found issues; check diagnostics"
+      "selfCheckIssues": "Self-check found issues; check diagnostics",
+      "batchEmpty": "No enabled models to test",
+      "batchOk": "Batch test passed {{passed}}/{{total}}",
+      "batchPartial": "Batch test: {{passed}} passed, {{failed}} failed ({{total}} total)",
+      "probeEmpty": "Not in public TAB mode; nothing to probe",
+      "probeDone": "TAB probe finished: {{ok}}/{{total}} reachable"
     },
     "migration": {
       "open": "Preview migration",
@@ -5548,7 +5555,11 @@
       "moltenRemote": "Molten remote relay URL (empty = local passthrough)",
       "maxConcurrency": "Max concurrency",
       "timeoutMs": "Timeout (ms)",
-      "autoUpdate": "Keep auto-update (local routing does not disable it)"
+      "autoUpdate": "Keep auto-update (local routing does not disable it)",
+      "probe": "Probe public nodes",
+      "probing": "Probing…",
+      "probeOk": "reachable",
+      "probeFail": "unreachable"
     },
     "gateway": {
       "title": "Local proxy",
@@ -5564,6 +5575,10 @@
       "disableTitle": "Stop taking over Cursor?",
       "disableDescription": "Turning this off restores the Cursor proxy settings from before takeover. Continue?",
       "disableConfirm": "Stop takeover"
+    },
+    "form": {
+      "advancedConnection": "Advanced connection",
+      "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
     }
   },
   "cursor": {
@@ -5584,7 +5599,39 @@
         "modelIdRequired": "Enter a model ID.",
         "upstreamModelRequired": "Enter the upstream model.",
         "modelsRequired": "Add at least one model.",
-        "modelIdDuplicate": "Model IDs must be unique."
+        "modelIdDuplicate": "Model IDs must be unique.",
+        "protocol": "Upstream protocol",
+        "protocolHint": "Pick the wire protocol explicitly; it is never guessed from the model name.",
+        "protocolOptions": {
+          "openai_chat": "OpenAI Chat Completions",
+          "openai_responses": "OpenAI Responses",
+          "anthropic_messages": "Anthropic Messages",
+          "gemini_native": "Gemini native"
+        },
+        "fullUrl": "Full endpoint URL (no path appended)",
+        "fullUrlHint": "When enabled, baseUrl is used as the complete endpoint without appending a protocol path.",
+        "advanced": "Advanced parameters",
+        "advancedHint": "Empty or inherited fields are omitted from the config.",
+        "notes": "Notes",
+        "reasoningEffort": "Reasoning effort",
+        "contextWindow": "Context window (tokens)",
+        "maxOutputTokens": "Max output tokens",
+        "cap": {
+          "images": "Image support",
+          "thinking": "Thinking support",
+          "tools": "Tool calling"
+        },
+        "inherit": "Use default",
+        "supported": "Supported",
+        "unsupported": "Not supported",
+        "positiveInteger": "Enter a positive integer",
+        "reasoningOptions": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High",
+          "xhigh": "Extra high",
+          "max": "Max"
+        }
       }
     }
   }

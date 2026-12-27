@@ -175,6 +175,21 @@ export interface DiagnosticRecord {
   detail: string | null;
 }
 
+export interface CursorBatchTestResult {
+  results: CursorTestResult[];
+  total: number;
+  passed: number;
+  failed: number;
+}
+
+export interface CursorTabProbeResult {
+  url: string;
+  ok: boolean;
+  status: number | null;
+  latencyMs: number;
+  error: string | null;
+}
+
 export interface CursorTestResult {
   ok: boolean;
   result: string;
@@ -368,6 +383,12 @@ export const cursorGatewayApi = {
     }),
   testModel: (request: CursorTestRequest) =>
     call<CursorTestResult>("cursor_catalog_test_model", { request }),
+  batchTest: (providerId?: string) =>
+    call<CursorBatchTestResult>("cursor_catalog_batch_test", {
+      request: providerId ? { providerId } : {},
+    }),
+  probeTabNodes: () =>
+    call<CursorTabProbeResult[]>("cursor_tab_probe"),
 
   // 功能路由设置（TAB / Commit / Molten / 自动更新保留值）
   featureSettings: () =>

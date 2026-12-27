@@ -5310,7 +5310,9 @@
       "editConnection": "Verbindung bearbeiten",
       "refreshCandidates": "Kandidaten aktualisieren",
       "manualAdd": "Manuell hinzufügen",
-      "deleteProvider": "Anbieter löschen"
+      "deleteProvider": "Anbieter löschen",
+      "batchTestAll": "Batch test all",
+      "batchTestProvider": "Batch test provider"
     },
     "status": {
       "connection": "Aktuelle Verbindung",
@@ -5496,7 +5498,12 @@
       "testOk": "Modelltest bestanden ({{ms}} ms · Upstream {{protocol}})",
       "testFailed": "Modelltest fehlgeschlagen: {{error}}",
       "selfCheckOk": "Lokaler Selbsttest bestanden (keine Modellanfrage)",
-      "selfCheckIssues": "Selbsttest fand Probleme; Diagnose prüfen"
+      "selfCheckIssues": "Selbsttest fand Probleme; Diagnose prüfen",
+      "batchEmpty": "No enabled models to test",
+      "batchOk": "Batch test passed {{passed}}/{{total}}",
+      "batchPartial": "Batch test: {{passed}} passed, {{failed}} failed ({{total}} total)",
+      "probeEmpty": "Not in public TAB mode; nothing to probe",
+      "probeDone": "TAB probe finished: {{ok}}/{{total}} reachable"
     },
     "migration": {
       "open": "Migration prüfen",
@@ -5527,6 +5534,32 @@
       "disableTitle": "Übernahme von Cursor beenden?",
       "disableDescription": "Beim Ausschalten werden die Cursor-Proxy-Einstellungen von vor der Übernahme wiederhergestellt. Fortfahren?",
       "disableConfirm": "Übernahme beenden"
+    },
+    "features": {
+      "title": "Feature routing",
+      "description": "Stored in features.json. Empty/disabled values fall back to official Cursor passthrough.",
+      "save": "Save settings",
+      "saved": "Feature routing saved",
+      "tabMode": "TAB mode",
+      "tabOfficial": "Official passthrough (default)",
+      "tabPublicPool": "Public pool relay",
+      "tabCustom": "Custom relay",
+      "nodesPlaceholder": "Node URLs, comma separated",
+      "commitEnable": "Enable local Commit model",
+      "commitProvider": "Provider ID",
+      "commitModel": "Model ID",
+      "moltenRemote": "Molten remote relay URL (empty = local passthrough)",
+      "maxConcurrency": "Max concurrency",
+      "timeoutMs": "Timeout (ms)",
+      "autoUpdate": "Keep auto-update (local routing does not disable it)",
+      "probe": "Probe public nodes",
+      "probing": "Probing…",
+      "probeOk": "reachable",
+      "probeFail": "unreachable"
+    },
+    "form": {
+      "advancedConnection": "Advanced connection",
+      "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
     }
   },
   "cursor": {
@@ -5547,7 +5580,39 @@
         "modelIdRequired": "Bitte Modell-ID eingeben.",
         "upstreamModelRequired": "Bitte Upstream-Modell eingeben.",
         "modelsRequired": "Mindestens ein Modell hinzufügen.",
-        "modelIdDuplicate": "Modell-IDs müssen eindeutig sein."
+        "modelIdDuplicate": "Modell-IDs müssen eindeutig sein.",
+        "protocol": "Upstream-Protokoll",
+        "protocolHint": "Das Übertragungsprotokoll wird explizit gewählt und nie aus dem Modellnamen geraten.",
+        "protocolOptions": {
+          "openai_chat": "OpenAI Chat Completions",
+          "openai_responses": "OpenAI Responses",
+          "anthropic_messages": "Anthropic Messages",
+          "gemini_native": "Gemini nativ"
+        },
+        "fullUrl": "Vollständige Endpunkt-URL (kein Pfad angehängt)",
+        "fullUrlHint": "Wenn aktiv, wird baseUrl als vollständiger Endpunkt ohne zusätzlichen Protokollpfad verwendet.",
+        "advanced": "Erweiterte Parameter",
+        "advancedHint": "Leere oder geerbte Felder werden nicht in die Konfiguration geschrieben.",
+        "notes": "Notizen",
+        "reasoningEffort": "Denkaufwand",
+        "contextWindow": "Kontextfenster (Tokens)",
+        "maxOutputTokens": "Max. Ausgabe-Tokens",
+        "cap": {
+          "images": "Bildfähigkeit",
+          "thinking": "Denkfähigkeit",
+          "tools": "Tool-Aufrufe"
+        },
+        "inherit": "Standard verwenden",
+        "supported": "Unterstützt",
+        "unsupported": "Nicht unterstützt",
+        "positiveInteger": "Bitte eine positive Ganzzahl eingeben",
+        "reasoningOptions": {
+          "low": "Niedrig",
+          "medium": "Mittel",
+          "high": "Hoch",
+          "xhigh": "Sehr hoch",
+          "max": "Maximal"
+        }
       }
     }
   }

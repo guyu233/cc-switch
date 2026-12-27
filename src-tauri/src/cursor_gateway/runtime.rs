@@ -2,18 +2,24 @@
 //! 由 `policy` 的路由决策驱动；不落盘任何正文，日志复用统一 `proxy_request_logs`。
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures::StreamExt;
 use prost::Message;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::adapters::ChatMessage;
 use super::features;
-use super::policy::{CommitConfig, MoltenRelay, TabMode, TabRelay};
+use super::molten::{self, ConnectFrameDecoder};
+use super::policy::{
+    CommitConfig, MoltenRelay, TabMode, TabRelay, TabState, PUBLIC_TAB_SERVICE_URLS,
+};
 use super::proto::{self, aiserver, agent};
 use super::server::{forward_response, proto_response, AppState};
 
@@ -174,17 +180,109 @@ async fn handle_tab(state: &AppState, request: Request<Body>, window: String) ->
             );
             response
         }
-        TabMode::Custom { url } => relay_tab(state, request, vec![url.clone()], 5_000, window).await,
-        TabMode::PublicPool { nodes, sticky } => {
-            let mut nodes = nodes.clone();
-            if let Some(sticky) = sticky {
-                if let Some(pos) = nodes.iter().position(|n| n == sticky) {
-                    nodes.rotate_left(pos);
-                }
+        TabMode::Custom { url } => {
+            relay_tab(state, request, vec![url.clone()], None, 5_000, window).await
+        }
+        TabMode::PublicPool { nodes, .. } => {
+            let pool_nodes = if nodes.is_empty() {
+                PUBLIC_TAB_SERVICE_URLS
+                    .iter()
+                    .map(|node| node.to_string())
+                    .collect()
+            } else {
+                nodes.clone()
+            };
+            let relay = TabRelay::public_pool(pool_nodes, 3_000);
+            if relay.allowlist.is_empty() {
+                let _ = request;
+                return (StatusCode::BAD_GATEWAY, "tab_no_allowlisted_node").into_response();
             }
-            relay_tab(state, request, nodes, 3_000, window).await
+            let allowlist = relay.allowlist.clone();
+            let ordered = TabState::load(&state.data_dir).order_nodes(&allowlist);
+            relay_tab(state, request, ordered, Some(allowlist), 3_000, window).await
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabProbeResult {
+    pub url: String,
+    pub ok: bool,
+    pub status: Option<u16>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+}
+
+/// 主动探测 TAB 公共节点健康状态，并写回冷却/sticky 状态文件（不落请求正文）。
+pub async fn probe_tab_nodes(
+    http: &reqwest::Client,
+    data_dir: &Path,
+    nodes: &[String],
+) -> Vec<TabProbeResult> {
+    let mut results = Vec::new();
+    let mut state = TabState::load(data_dir);
+    for node in nodes {
+        let started = Instant::now();
+        let url = format!("{}/health", node.trim_end_matches('/'));
+        let attempt = http
+            .get(&url)
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await;
+        let latency_ms = started.elapsed().as_millis() as u64;
+        let result = match attempt {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                let ok = status < 500 || status == 404;
+                TabProbeResult {
+                    url: node.clone(),
+                    ok,
+                    status: Some(status),
+                    latency_ms,
+                    error: (!ok).then(|| format!("HTTP {status}")),
+                }
+            }
+            Err(error) => TabProbeResult {
+                url: node.clone(),
+                ok: false,
+                status: None,
+                latency_ms,
+                error: Some(error.without_url().to_string()),
+            },
+        };
+        state.mark_probe(node, result.ok, Some(latency_ms));
+        results.push(result);
+    }
+    let _ = state.save(data_dir);
+    results
+}
+
+/// 接管期间每 5 分钟主动探测一次公共 TAB 节点；只在 PublicPool 模式下生效。
+pub fn spawn_tab_health_probe(state: std::sync::Arc<AppState>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            let settings = FeatureSettings::load(&state.data_dir);
+            if let TabMode::PublicPool { nodes, .. } = settings.tab {
+                let nodes: Vec<String> = if nodes.is_empty() {
+                    PUBLIC_TAB_SERVICE_URLS
+                        .iter()
+                        .map(|node| node.to_string())
+                        .collect()
+                } else {
+                    nodes
+                        .into_iter()
+                        .filter(|node| PUBLIC_TAB_SERVICE_URLS.contains(&node.as_str()))
+                        .collect()
+                };
+                if nodes.is_empty() {
+                    continue;
+                }
+                let _ = probe_tab_nodes(&state.http, &state.data_dir, &nodes).await;
+            }
+        }
+    });
 }
 
 fn tab_failover_status(status: u16) -> bool {
@@ -246,6 +344,7 @@ async fn relay_tab(
     state: &AppState,
     request: Request<Body>,
     nodes: Vec<String>,
+    allowlist: Option<Vec<String>>,
     timeout_ms: u64,
     window: String,
 ) -> Response {
@@ -254,13 +353,21 @@ async fn relay_tab(
     if nodes.is_empty() {
         return (StatusCode::BAD_GATEWAY, "tab_no_configured_node").into_response();
     }
-    let mut relay = TabRelay::new(nodes.clone(), timeout_ms);
-    let first = match relay.next_node(&nodes) {
-        Ok(node) => node,
-        Err(code) => return (StatusCode::BAD_GATEWAY, code).into_response(),
+    let allowed_nodes: Vec<String> = match allowlist {
+        Some(allowlist) => nodes
+            .into_iter()
+            .filter(|node| allowlist.iter().any(|ok| ok == node))
+            .collect(),
+        None => nodes,
     };
-    // 同一轮按 sticky 首选开始，失败后依次尝试其余已配置节点；不静默回退官方直连。
-    let mut order = vec![first.clone()];
+    if allowed_nodes.is_empty() {
+        return (StatusCode::BAD_GATEWAY, "tab_no_allowlisted_node").into_response();
+    }
+    let mut tab_state = TabState::load(&state.data_dir);
+    let nodes = tab_state.order_nodes(&allowed_nodes);
+    let first = nodes[0].clone();
+    // 同一轮按健康顺序开始，失败后依次尝试其余节点；不静默回退官方直连。
+    let mut order = vec![first];
     for node in &nodes {
         if !order.contains(node) {
             order.push(node.clone());
@@ -279,6 +386,7 @@ async fn relay_tab(
     for (index, node) in order.iter().enumerate() {
         let is_last = index + 1 == order.len();
         let url = format!("{}{}", node.trim_end_matches('/'), query_path);
+        let attempt_started = Instant::now();
         let attempt = state
             .http
             .request(method.clone(), &url)
@@ -291,11 +399,16 @@ async fn relay_tab(
             Ok(upstream) => {
                 let status = upstream.status();
                 if tab_failover_status(status.as_u16()) && !is_last {
-                    relay.mark_result(node, false);
+                    tab_state.mark_failure(node);
                     last_error = Some(format!("HTTP {}", status.as_u16()));
                     continue;
                 }
-                relay.mark_result(node, !tab_failover_status(status.as_u16()));
+                if !tab_failover_status(status.as_u16()) {
+                    tab_state.mark_success(node, attempt_started.elapsed().as_millis() as u64);
+                } else {
+                    tab_state.mark_failure(node);
+                }
+                let _ = tab_state.save(&state.data_dir);
                 log_call(
                     state,
                     LogMeta {
@@ -311,11 +424,12 @@ async fn relay_tab(
                 return tab_stream_response(upstream);
             }
             Err(error) => {
-                relay.mark_result(node, false);
+                tab_state.mark_failure(node);
                 last_error = Some(error.without_url().to_string());
             }
         }
     }
+    let _ = tab_state.save(&state.data_dir);
 
     log_call(
         state,
@@ -380,7 +494,10 @@ fn decode_text_delta_frame(frame: &[u8]) -> Option<String> {
         return None;
     }
     let message = agent::AgentServerMessage::decode(&frame[5..]).ok()?;
-    let agent::agent_server_message::Message::InteractionUpdate(update) = message.message?;
+    let agent::agent_server_message::Message::InteractionUpdate(update) = message.message?
+    else {
+        return None;
+    };
     match update.message? {
         agent::interaction_update::Message::TextDelta(delta) => Some(delta.text),
         _ => None,
@@ -541,6 +658,9 @@ async fn handle_commit(state: &AppState, request: Request<Body>, window: String)
         &api_key,
         &messages,
         &[],
+        &[],
+        None,
+        None,
         None,
         tx,
     )
@@ -584,8 +704,56 @@ async fn handle_commit(state: &AppState, request: Request<Body>, window: String)
     )
 }
 
-/// Molten relay：仅白名单 RPC；本机无远端配置时透传，有远端地址时转发；
-/// 并发上限与超时由 MoltenRelay 约束，失败给结构化错误，不悄悄直连。
+fn molten_forward_headers(source: &HeaderMap) -> HeaderMap {
+    const ALLOWED_EXACT: [&str; 4] = [
+        "content-type",
+        "accept",
+        "connect-protocol-version",
+        "connect-timeout-ms",
+    ];
+    let mut out = HeaderMap::new();
+    for (name, value) in source.iter() {
+        let lower = name.as_str().to_ascii_lowercase();
+        let allowed = ALLOWED_EXACT.contains(&lower.as_str())
+            || lower.starts_with("x-cursor-")
+            || lower == "x-request-id";
+        // 不透传 authorization/cookie/host 等敏感头；远端 Agent Host 使用自己的握手凭据。
+        if allowed {
+            out.append(name.clone(), value.clone());
+        }
+    }
+    out
+}
+
+struct MoltenStreamLog {
+    db: Option<crate::database::Database>,
+    path: String,
+    started: Instant,
+    status: Arc<AtomicU16>,
+}
+
+impl Drop for MoltenStreamLog {
+    fn drop(&mut self) {
+        if let Some(db) = self.db.as_ref() {
+            crate::cursor_gateway::usage::record_feature_call(
+                db,
+                &self.path,
+                "byok",
+                "cursor-molten",
+                "molten",
+                "remote_agent_host",
+                "unknown",
+                self.status.load(Ordering::Relaxed),
+                self.started.elapsed().as_millis() as u64,
+            );
+        }
+    }
+}
+
+/// Molten relay：仅白名单 RPC；本机无远端配置时透传，有远端地址时按 Connect 帧级转发。
+/// 适配说明：CCS 不修改 Molten 本地引擎包，直接在网关侧解析/校验 Connect 帧并流式转发，
+/// 支持请求 ID 关联（RunSSE/BidiStream owner，BidiAppend follower）、取消级联、并发上限、
+/// 响应头超时与重连退避；失败给结构化错误，不悄悄直连。
 async fn handle_molten(state: &AppState, request: Request<Body>, window: String) -> Response {
     let started = Instant::now();
     let path = request.uri().path().to_string();
@@ -615,56 +783,243 @@ async fn handle_molten(state: &AppState, request: Request<Body>, window: String)
         );
         return response;
     };
+    let forward_headers = molten_forward_headers(request.headers());
+    let content_type = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_connect_request = content_type.contains("application/connect+proto");
+    let (parts, body) = request.into_parts();
+    let bytes = match axum::body::to_bytes(body, 64 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    };
+    // 请求侧 Connect 帧校验：拒绝压缩帧/保留位/截断帧，避免把非法流带到远端。
+    let mut first_data_payload: Option<Vec<u8>> = None;
+    if is_connect_request && !bytes.is_empty() {
+        let mut decoder = ConnectFrameDecoder::new();
+        let frames = match decoder.push(&bytes).and_then(|frames| {
+            decoder.finish()?;
+            Ok(frames)
+        }) {
+            Ok(frames) => frames,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    format!("molten_bad_frame: {err:?}"),
+                )
+                    .into_response();
+            }
+        };
+        first_data_payload = frames
+            .into_iter()
+            .find(|frame| !frame.is_end_stream())
+            .map(|frame| frame.payload);
+    }
+    if first_data_payload.is_none() && !is_connect_request && !bytes.is_empty() {
+        first_data_payload = Some(bytes.to_vec());
+    }
+    let request_id = first_data_payload
+        .as_deref()
+        .and_then(|payload| molten::extract_request_id(&path, payload))
+        .or_else(|| {
+            parts
+                .headers
+                .get("x-request-id")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string)
+        });
+    let call_guard = if molten::is_streaming_rpc(&path) {
+        state.molten_calls.register_owner(request_id)
+    } else {
+        match state.molten_calls.register_follower(request_id) {
+            Ok(guard) => guard,
+            Err(_) => {
+                log_call(
+                    state,
+                    LogMeta {
+                        request_source: "byok",
+                        provider_id: "cursor-molten",
+                        feature: "molten",
+                        window_type: "remote_agent_host",
+                    },
+                    &path,
+                    499,
+                    started.elapsed(),
+                );
+                return (StatusCode::from_u16(499).unwrap(), "molten_canceled")
+                    .into_response();
+            }
+        }
+    };
+    if call_guard.is_cancelled() {
+        return (StatusCode::from_u16(499).unwrap(), "molten_canceled").into_response();
+    }
     let target = format!(
         "{}{}{}",
         remote.trim_end_matches('/'),
         path,
         query.map(|q| format!("?{q}")).unwrap_or_default()
     );
-    let (parts, body) = request.into_parts();
-    let bytes = match axum::body::to_bytes(body, 64 * 1024 * 1024).await {
-        Ok(b) => b,
-        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
-    };
-    let mut builder = state
-        .http
-        .post(&target)
-        .timeout(Duration::from_millis(settings.timeout_ms))
-        .body(bytes);
-    for name in [header::CONTENT_TYPE, header::ACCEPT] {
-        if let Some(value) = parts.headers.get(&name) {
-            builder = builder.header(name, value);
+    let max_attempts = 3u32;
+    let mut last_error = String::from("unknown");
+    let mut upstream_opt = None;
+    for attempt in 0..max_attempts {
+        let attempt_result = tokio::time::timeout(
+            Duration::from_millis(relay.timeout_ms),
+            state
+                .http
+                .post(&target)
+                .headers(forward_headers.clone())
+                .body(bytes.to_vec())
+                .send(),
+        )
+        .await;
+        match attempt_result {
+            Ok(Ok(upstream)) => {
+                let status = upstream.status();
+                let retryable = status.as_u16() == 429 || status.is_server_error();
+                if retryable && attempt + 1 < max_attempts {
+                    last_error = format!("HTTP {}", status.as_u16());
+                    tokio::time::sleep(Duration::from_millis(relay.backoff_ms(attempt))).await;
+                    continue;
+                }
+                upstream_opt = Some(upstream);
+                break;
+            }
+            Ok(Err(error)) => {
+                last_error = error.without_url().to_string();
+            }
+            Err(_) => {
+                last_error = format!("response head timeout after {}ms", relay.timeout_ms);
+            }
+        }
+        if attempt + 1 < max_attempts {
+            if call_guard.is_cancelled() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(relay.backoff_ms(attempt))).await;
         }
     }
-    match builder.send().await {
-        Ok(upstream) => {
-            let status = upstream.status();
-            let content_type = upstream.headers().get(header::CONTENT_TYPE).cloned();
-            let data = upstream.bytes().await.unwrap_or_default();
-            log_call(
-                state,
-                LogMeta {
-                    request_source: "byok",
-                    provider_id: "cursor-molten",
-                    feature: "molten",
-                    window_type: "remote_agent_host",
-                },
-                &path,
-                status.as_u16(),
-                started.elapsed(),
-            );
-            let mut response = Response::new(Body::from(data));
-            *response.status_mut() =
-                StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::OK);
-            if let Some(ct) = content_type {
-                let ct = HeaderValue::from_bytes(ct.as_bytes()).ok();
-                if let Some(ct) = ct {
-                    response.headers_mut().insert(header::CONTENT_TYPE, ct);
+    let Some(upstream) = upstream_opt else {
+        log_call(
+            state,
+            LogMeta {
+                request_source: "byok",
+                provider_id: "cursor-molten",
+                feature: "molten",
+                window_type: "remote_agent_host",
+            },
+            &path,
+            502,
+            started.elapsed(),
+        );
+        return (
+            StatusCode::BAD_GATEWAY,
+            format!("molten_relay_failed: {last_error}"),
+        )
+            .into_response();
+    };
+    let status = upstream.status();
+    let response_type = upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_connect_response = response_type.contains("application/connect+proto");
+    if is_connect_response && status.is_success() {
+        let mut upstream_stream = upstream.bytes_stream();
+        let mut cancel_rx = call_guard.cancel_rx.clone();
+        let mut decoder = ConnectFrameDecoder::new();
+        let log_status = Arc::new(AtomicU16::new(status.as_u16()));
+        let stream_log = MoltenStreamLog {
+            db: state.db.clone(),
+            path: path.clone(),
+            started,
+            status: Arc::clone(&log_status),
+        };
+        let body_stream = async_stream::stream! {
+            // 持有 guard 与日志守卫：响应流被客户端断开时触发取消级联并记录最终状态。
+            let _guard = call_guard;
+            let _log_guard = stream_log;
+            let mut frame_error: Option<String> = None;
+            if *cancel_rx.borrow() {
+                log_status.store(499, Ordering::Relaxed);
+                return;
+            }
+            loop {
+                let next = tokio::select! {
+                    changed = cancel_rx.changed() => {
+                        let cancelled = changed.is_err() || *cancel_rx.borrow();
+                        if cancelled {
+                            log_status.store(499, Ordering::Relaxed);
+                            break;
+                        }
+                        continue;
+                    }
+                    chunk = upstream_stream.next() => chunk,
+                };
+                match next {
+                    Some(Ok(chunk)) => match decoder.push(&chunk) {
+                        Ok(frames) => {
+                            let mut forward = Vec::with_capacity(chunk.len());
+                            for frame in frames {
+                                if frame.is_end_stream() {
+                                    if let Some(error) = molten::end_stream_error(&frame.payload) {
+                                        frame_error = Some(error);
+                                    }
+                                }
+                                forward.extend_from_slice(&molten::encode_frame(
+                                    frame.flags,
+                                    &frame.payload,
+                                ));
+                            }
+                            if !forward.is_empty() {
+                                yield Ok::<Bytes, std::io::Error>(Bytes::from(forward));
+                            }
+                        }
+                        Err(err) => {
+                            frame_error = Some(format!("bad_frame:{err:?}"));
+                            break;
+                        }
+                    },
+                    Some(Err(err)) => {
+                        frame_error = Some(err.without_url().to_string());
+                        break;
+                    }
+                    None => {
+                        if let Err(err) = decoder.finish() {
+                            frame_error = Some(format!("truncated:{err:?}"));
+                        }
+                        break;
+                    }
                 }
             }
-            response
-        }
-        Err(error) => {
+            if let Some(error) = frame_error {
+                let _ = error;
+                log_status.store(502, Ordering::Relaxed);
+            }
+        };
+        let mut response = Response::new(Body::from_stream(body_stream));
+        *response.status_mut() = status;
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/connect+proto"),
+        );
+        return response;
+    }
+    // 一元响应/错误响应：限时读完，保留原始 content-type 与状态码。
+    let data = match tokio::time::timeout(
+        Duration::from_millis(relay.timeout_ms),
+        upstream.bytes(),
+    )
+    .await
+    {
+        Ok(Ok(data)) => data,
+        Ok(Err(error)) => {
             log_call(
                 state,
                 LogMeta {
@@ -677,13 +1032,82 @@ async fn handle_molten(state: &AppState, request: Request<Body>, window: String)
                 502,
                 started.elapsed(),
             );
-            (
+            return (
                 StatusCode::BAD_GATEWAY,
                 format!("molten_relay_failed: {}", error.without_url()),
             )
-                .into_response()
+                .into_response();
+        }
+        Err(_) => {
+            log_call(
+                state,
+                LogMeta {
+                    request_source: "byok",
+                    provider_id: "cursor-molten",
+                    feature: "molten",
+                    window_type: "remote_agent_host",
+                },
+                &path,
+                502,
+                started.elapsed(),
+            );
+            return (StatusCode::BAD_GATEWAY, "molten_relay_failed: body timeout")
+                .into_response();
+        }
+    };
+    let mut error_status = None;
+    if response_type.contains("application/connect+proto") {
+        let mut decoder = ConnectFrameDecoder::new();
+        match decoder.push(&data).and_then(|frames| {
+            decoder.finish()?;
+            Ok(frames)
+        }) {
+            Ok(frames) => {
+                for frame in frames {
+                    if frame.is_end_stream() {
+                        if let Some(error) = molten::end_stream_error(&frame.payload) {
+                            error_status = Some(error);
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                log_call(
+                    state,
+                    LogMeta {
+                        request_source: "byok",
+                        provider_id: "cursor-molten",
+                        feature: "molten",
+                        window_type: "remote_agent_host",
+                    },
+                    &path,
+                    400,
+                    started.elapsed(),
+                );
+                return (StatusCode::BAD_GATEWAY, format!("molten_bad_frame: {err:?}"))
+                    .into_response();
+            }
         }
     }
+    let log_status = if error_status.is_some() { 502 } else { status.as_u16() };
+    log_call(
+        state,
+        LogMeta {
+            request_source: "byok",
+            provider_id: "cursor-molten",
+            feature: "molten",
+            window_type: "remote_agent_host",
+        },
+        &path,
+        log_status,
+        started.elapsed(),
+    );
+    let mut response = Response::new(Body::from(data));
+    *response.status_mut() = status;
+    if let Ok(ct) = HeaderValue::from_str(&response_type) {
+        response.headers_mut().insert(header::CONTENT_TYPE, ct);
+    }
+    response
 }
 
 #[cfg(test)]
@@ -763,5 +1187,112 @@ mod tests {
         assert!(cleaned.get("x-server-upstream-url").is_none());
         assert!(cleaned.get("connection").is_none());
         assert!(cleaned.get(header::AUTHORIZATION).is_some());
+    }
+
+    fn test_proto_string(field: u32, value: &str) -> Vec<u8> {
+        let mut out = vec![((field << 3) | 2) as u8, value.len() as u8];
+        out.extend_from_slice(value.as_bytes());
+        out
+    }
+
+    fn molten_test_state(dir: &std::path::Path, remote: String) -> AppState {
+        let mut settings = FeatureSettings::default();
+        settings.molten = MoltenSettings {
+            remote_url: Some(remote),
+            max_concurrency: 4,
+            timeout_ms: 5_000,
+        };
+        settings.save(dir).unwrap();
+        AppState::new(crate::cursor_gateway::config::ConfigStore::new(
+            dir.join("cursor-gateway").join("catalog.json"),
+        ))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn molten_relay_streams_connect_frames_across_chunks() {
+        use axum::routing::post;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = axum::Router::new().route(
+            "/agent.v1.AgentService/RunSSE",
+            post(|| async {
+                let mut joined = molten::encode_frame(0, b"event-1");
+                joined.extend_from_slice(&molten::encode_frame(2, br#"{"error":null}"#));
+                let body = Body::from_stream(async_stream::stream! {
+                    yield Ok::<Bytes, std::io::Error>(Bytes::copy_from_slice(&joined[..3]));
+                    yield Ok(Bytes::from(joined[3..].to_vec()));
+                });
+                ([(header::CONTENT_TYPE, "application/connect+proto")], body)
+            }),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let dir = std::env::temp_dir().join(format!("cc-switch-molten-stream-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = molten_test_state(&dir, format!("http://{addr}"));
+        let payload = test_proto_string(1, "req-stream-1");
+        let request = Request::builder()
+            .method("POST")
+            .uri("/agent.v1.AgentService/RunSSE")
+            .header(header::CONTENT_TYPE, "application/connect+proto")
+            .body(Body::from(molten::encode_frame(0, &payload)))
+            .unwrap();
+        let response = handle_molten(&state, request, "remote_agent_host".into()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/connect+proto")
+        );
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let mut decoder = ConnectFrameDecoder::new();
+        let frames = decoder.push(&body).unwrap();
+        decoder.finish().unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].payload, b"event-1");
+        assert!(frames[1].is_end_stream());
+        assert_eq!(frames[1].payload, br#"{"error":null}"#);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn molten_relay_rejects_bad_frames_and_canceled_followers() {
+        let dir = std::env::temp_dir().join(format!("cc-switch-molten-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = molten_test_state(&dir, "http://127.0.0.1:9".into());
+        let bad = Request::builder()
+            .method("POST")
+            .uri("/agent.v1.AgentService/RunSSE")
+            .header(header::CONTENT_TYPE, "application/connect+proto")
+            .body(Body::from(vec![0x01u8, 0, 0, 0, 1, 0]))
+            .unwrap();
+        let response = handle_molten(&state, bad, "remote_agent_host".into()).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 16).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("molten_bad_frame"));
+
+        // 已经取消的 request_id：后续 BidiAppend follower 直接被拒绝，不再请求远端。
+        let owner = state.molten_calls.register_owner(Some("req-cancel".into()));
+        drop(owner);
+        let mut bidi = vec![((2 << 3) | 2) as u8];
+        let inner = test_proto_string(1, "req-cancel");
+        bidi.push(inner.len() as u8);
+        bidi.extend_from_slice(&inner);
+        let append = Request::builder()
+            .method("POST")
+            .uri("/aiserver.v1.BidiService/BidiAppend")
+            .header(header::CONTENT_TYPE, "application/connect+proto")
+            .body(Body::from(molten::encode_frame(0, &bidi)))
+            .unwrap();
+        let response = handle_molten(&state, append, "remote_agent_host".into()).await;
+        assert_eq!(response.status().as_u16(), 499);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -5315,7 +5315,9 @@
       "editConnection": "编辑连接",
       "refreshCandidates": "刷新候选",
       "manualAdd": "手动添加",
-      "deleteProvider": "删除供应商"
+      "deleteProvider": "删除供应商",
+      "batchTestAll": "批量测试全部",
+      "batchTestProvider": "批量测试当前供应商"
     },
     "status": {
       "connection": "当前连接",
@@ -5501,7 +5503,12 @@
       "testOk": "模型测试通过（{{ms}}ms · 上游 {{protocol}}）",
       "testFailed": "模型测试失败：{{error}}",
       "selfCheckOk": "本机自检通过（未发起模型请求）",
-      "selfCheckIssues": "自检发现异常，请查看诊断记录"
+      "selfCheckIssues": "自检发现异常，请查看诊断记录",
+      "batchEmpty": "没有可测试的已启用模型",
+      "batchOk": "批量测试通过 {{passed}}/{{total}}",
+      "batchPartial": "批量测试：{{passed}} 通过，{{failed}} 失败（共 {{total}}）",
+      "probeEmpty": "当前不是公共 TAB 模式，无需探测",
+      "probeDone": "TAB 探测完成：{{ok}}/{{total}} 可达"
     },
     "migration": {
       "open": "预览迁移",
@@ -5548,7 +5555,11 @@
       "moltenRemote": "Molten 远端中继地址（留空本机透传）",
       "maxConcurrency": "最大并发",
       "timeoutMs": "超时（毫秒）",
-      "autoUpdate": "保留自动更新（本地路由不关闭）"
+      "autoUpdate": "保留自动更新（本地路由不关闭）",
+      "probe": "探测公共节点",
+      "probing": "探测中…",
+      "probeOk": "可达",
+      "probeFail": "不可达"
     },
     "gateway": {
       "title": "本地代理",
@@ -5564,6 +5575,10 @@
       "disableTitle": "关闭接管 Cursor？",
       "disableDescription": "关闭后会恢复接管前的 Cursor 代理设置。确定关闭接管吗？",
       "disableConfirm": "关闭接管"
+    },
+    "form": {
+      "advancedConnection": "高级连接",
+      "advancedConnectionHint": "自定义上游协议、完整 URL 等；仅在使用非默认协议或兼容网关时需要"
     }
   },
   "cursor": {
@@ -5584,7 +5599,39 @@
         "modelIdRequired": "请填写模型 ID。",
         "upstreamModelRequired": "请填写上游模型。",
         "modelsRequired": "至少添加一个模型。",
-        "modelIdDuplicate": "模型 ID 不能重复。"
+        "modelIdDuplicate": "模型 ID 不能重复。",
+        "protocol": "上游协议",
+        "protocolHint": "显式选择连接协议，不根据模型名猜测。",
+        "protocolOptions": {
+          "openai_chat": "OpenAI Chat Completions",
+          "openai_responses": "OpenAI Responses",
+          "anthropic_messages": "Anthropic Messages",
+          "gemini_native": "Gemini 原生"
+        },
+        "fullUrl": "完整接口地址（不拼接路径）",
+        "fullUrlHint": "勾选后 baseUrl 就是完整端点地址，网关不再追加协议路径。",
+        "advanced": "高级参数",
+        "advancedHint": "留空或跟随默认时不写入配置。",
+        "notes": "备注",
+        "reasoningEffort": "推理强度",
+        "contextWindow": "上下文窗口（Token）",
+        "maxOutputTokens": "最大输出 Token",
+        "cap": {
+          "images": "图片能力",
+          "thinking": "思考能力",
+          "tools": "工具调用"
+        },
+        "inherit": "跟随默认",
+        "supported": "支持",
+        "unsupported": "不支持",
+        "positiveInteger": "请填写正整数",
+        "reasoningOptions": {
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "xhigh": "超高",
+          "max": "最大"
+        }
       }
     }
   }

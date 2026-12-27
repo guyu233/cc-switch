@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use prost::Message as _;
 use tokio::sync::mpsc;
 
 pub use super::adapters::{
@@ -19,6 +20,7 @@ pub use super::adapters::{
 use super::adapters::{self};
 use super::config::{ModelConfig, ProviderConfig};
 use super::proto::{self, agent};
+use super::tool_frames;
 use super::tools;
 
 pub const SYSTEM_PROMPT: &str = "You are Cursor's AI coding agent, running inside the user's IDE workspace. \
@@ -70,13 +72,38 @@ pub fn workspace_root_for(request: &agent::AgentRunRequest) -> Option<PathBuf> {
     root.is_dir().then_some(root)
 }
 
-/// 仅当 Cursor 请求提供了工作区路径时才向模型暴露本地工具。
+/// 本地工具定义 + Cursor 下发的 MCP 工具定义。
+/// 工作区工具只在 Cursor 提供了有效工作区路径时暴露；MCP 工具由 Cursor 客户端执行。
 pub fn tool_definitions_for(request: &agent::AgentRunRequest) -> Vec<ToolDefinition> {
-    if workspace_root_for(request).is_some() {
+    let mut definitions = if workspace_root_for(request).is_some() {
         tools::definitions()
     } else {
         Vec::new()
+    };
+    if let Some(mcp) = &request.mcp_tools {
+        for definition in &mcp.mcp_tools {
+            let name = definition.name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let parameters = definition
+                .input_schema_json
+                .as_deref()
+                .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+                .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}}));
+            let description = if definition.description.trim().is_empty() {
+                format!("MCP tool {}", definition.tool_name)
+            } else {
+                definition.description.clone()
+            };
+            definitions.push(ToolDefinition {
+                name: name.to_string(),
+                description,
+                parameters,
+            });
+        }
     }
+    definitions
 }
 
 /// 组装 system 提示词：CCS 基线 + Cursor 下发的自定义提示词 + 项目规则 + 工作区路径。
@@ -227,6 +254,8 @@ pub struct RunReport {
     pub duration_ms: u64,
     pub first_token_ms: Option<u64>,
     pub cancelled: bool,
+    /// 最后一次模型回合输出的最终文本（用于内存长会话状态，不落盘/日志）。
+    pub final_text: String,
 }
 
 impl RunReport {
@@ -286,7 +315,10 @@ pub async fn drive_local_run(
     api_key: &str,
     messages: &[ChatMessage],
     tools: &[ToolDefinition],
+    mcp_tools: &[agent::McpToolDefinition],
     workspace_root: Option<&Path>,
+    checkpoint_state: Option<&[u8]>,
+    mut followup_rx: Option<mpsc::UnboundedReceiver<Vec<u8>>>,
     tx: FrameSender,
 ) -> RunReport {
     let started = Instant::now();
@@ -308,11 +340,13 @@ pub async fn drive_local_run(
     });
 
     let options = ModelOptions::from_model(model);
-    // 没有可用工作区根目录时不向模型暴露本地工具，避免在不确定的目录里读写。
-    let active_tools: &[ToolDefinition] = if workspace_root.is_some() { tools } else { &[] };
+    // 本地工具在构造定义时已按工作区过滤；MCP 工具始终可用（由 Cursor 客户端执行）。
+    let active_tools: &[ToolDefinition] = tools;
     let mut conversation: Vec<ChatMessage> = messages.to_vec();
     let mut merged: Option<UsageOutcome> = None;
     let mut failure: Option<AdapterError> = None;
+    let mut final_text = String::new();
+    let mut exec_seq = 1u32;
 
     for round in 0..MAX_TOOL_ROUNDS {
         let request = AdapterRequest {
@@ -334,16 +368,9 @@ pub async fn drive_local_run(
         };
         merge_usage(&mut merged, &turn.outcome);
         if turn.tool_calls.is_empty() {
+            final_text = turn.text.clone();
             break;
         }
-        let Some(root) = workspace_root else {
-            failure = Some(AdapterError {
-                kind: "tool_loop",
-                status: None,
-                message: "model requested workspace tools but Cursor did not provide a workspace path".into(),
-            });
-            break;
-        };
         if round + 1 >= MAX_TOOL_ROUNDS {
             failure = Some(AdapterError {
                 kind: "tool_loop",
@@ -357,13 +384,65 @@ pub async fn drive_local_run(
             turn.tool_calls.clone(),
         ));
         for call in &turn.tool_calls {
+            if let Some(definition) = mcp_tools.iter().find(|item| item.name == call.name) {
+                // MCP 工具没有本地实现：走 Cursor 客户端 ExecServer 请求/结果回传。
+                let _ = tx
+                    .send(Ok(proto::encode_message(&tool_frames::mcp_tool_started(
+                        call, definition,
+                    ))))
+                    .await;
+                let (content, is_error) = execute_mcp_tool(
+                    call,
+                    definition,
+                    &tx,
+                    followup_rx.as_mut(),
+                    &mut exec_seq,
+                )
+                .await;
+                let _ = tx
+                    .send(Ok(proto::encode_message(
+                        &tool_frames::mcp_tool_completed(
+                            call, definition, &content, is_error,
+                        ),
+                    )))
+                    .await;
+                conversation.push(ChatMessage::tool_result(
+                    call.id.clone(),
+                    call.name.clone(),
+                    content,
+                    is_error,
+                ));
+                continue;
+            }
+            let Some(root) = workspace_root else {
+                failure = Some(AdapterError {
+                    kind: "tool_loop",
+                    status: None,
+                    message: "model requested workspace tools but Cursor did not provide a workspace path".into(),
+                });
+                break;
+            };
+            // 先告诉 Cursor「工具开始」，本地执行完再发「工具完成 + 结构化结果」。
+            let _ = tx
+                .send(Ok(proto::encode_message(&tool_frames::tool_started(
+                    call, root,
+                ))))
+                .await;
             let result = tools::execute(call, root).await;
+            let _ = tx
+                .send(Ok(proto::encode_message(&tool_frames::tool_completed(
+                    call, &result, root,
+                ))))
+                .await;
             conversation.push(ChatMessage::tool_result(
                 result.call_id,
                 result.name,
                 result.content,
                 result.is_error,
             ));
+        }
+        if failure.is_some() {
+            break;
         }
     }
     drop(inner_tx);
@@ -387,11 +466,18 @@ pub async fn drive_local_run(
             duration_ms,
             first_token_ms,
             cancelled,
+            final_text,
         };
     }
 
     match merged {
         Some(outcome) => {
+            // 工具轮次结束后同步一份 checkpoint 更新；原始 state 字节透传，不丢客户端字段。
+            if let Some(state) = checkpoint_state {
+                let _ = tx
+                    .send(Ok(proto::encode_raw_checkpoint_frame(Some(state))))
+                    .await;
+            }
             let elapsed_ms = started.elapsed().min(Duration::from_secs(3600)).as_millis() as i32;
             let _ = tx
                 .send(Ok(proto::encode_message(&agent::thinking_completed(
@@ -408,6 +494,7 @@ pub async fn drive_local_run(
                 duration_ms,
                 first_token_ms,
                 cancelled: false,
+                final_text,
             }
         }
         None => {
@@ -428,8 +515,134 @@ pub async fn drive_local_run(
                 duration_ms,
                 first_token_ms,
                 cancelled: false,
+                final_text,
             }
         }
+    }
+}
+
+/// 通过 Cursor 客户端的 ExecServer 通道执行一个 MCP 工具并等待对应的 ExecClientMessage。
+async fn execute_mcp_tool(
+    call: &ToolCall,
+    definition: &agent::McpToolDefinition,
+    tx: &FrameSender,
+    followup_rx: Option<&mut mpsc::UnboundedReceiver<Vec<u8>>>,
+    exec_seq: &mut u32,
+) -> (String, bool) {
+    let id = *exec_seq;
+    *exec_seq = exec_seq.wrapping_add(1);
+    let arguments: serde_json::Value = serde_json::from_str(&call.arguments)
+        .unwrap_or_else(|_| serde_json::Value::Object(Default::default()));
+    let request = agent::AgentServerMessage {
+        message: Some(agent::agent_server_message::Message::ExecServerMessage(
+            agent::ExecServerMessage {
+                id,
+                exec_id: call.id.clone(),
+                accept_hook_additional_contexts: None,
+                message: Some(agent::exec_server_message::Message::McpArgs(
+                    agent::McpArgs {
+                        name: definition.name.clone(),
+                        args: agent::mcp_args_from_json(&arguments).fields,
+                        tool_call_id: call.id.clone(),
+                        provider_identifier: definition.provider_identifier.clone(),
+                        tool_name: definition.tool_name.clone(),
+                        smart_mode_approval_only: false,
+                        skip_approval: false,
+                        server_identifier: definition.provider_identifier.clone(),
+                    },
+                )),
+            },
+        )),
+    };
+    if tx
+        .send(Ok(proto::encode_message(&request)))
+        .await
+        .is_err()
+    {
+        return ("MCP 工具调用已取消：客户端流已关闭".into(), true);
+    }
+    let Some(rx) = followup_rx else {
+        return ("MCP 工具需要活动的 Cursor 客户端连接".into(), true);
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    loop {
+        let payload = match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Some(payload)) => payload,
+            Ok(None) => return ("MCP 工具调用已取消：客户端连接结束".into(), true),
+            Err(_) => {
+                let abort = agent::AgentServerMessage {
+                    message: Some(
+                        agent::agent_server_message::Message::ExecServerControlMessage(
+                            agent::ExecServerControlMessage {
+                                message: Some(
+                                    agent::exec_server_control_message::Message::Abort(
+                                        agent::ExecServerAbort { id },
+                                    ),
+                                ),
+                            },
+                        ),
+                    ),
+                };
+                let _ = tx.send(Ok(proto::encode_message(&abort))).await;
+                return ("MCP 工具执行超时（180 秒），已发送中止请求".into(), true);
+            }
+        };
+        let Ok(message) = agent::AgentClientMessage::decode(payload.as_slice()) else {
+            continue;
+        };
+        let Some(agent::agent_client_message::Message::ExecClientMessage(exec)) = message.message
+        else {
+            continue;
+        };
+        if exec.id != id && exec.exec_id != call.id {
+            continue;
+        }
+        let Some(agent::exec_client_message::Message::McpResult(result)) = exec.message else {
+            continue;
+        };
+        return mcp_result_text(result);
+    }
+}
+
+fn mcp_result_text(result: agent::McpResult) -> (String, bool) {
+    match result.result {
+        Some(agent::mcp_result::Result::Success(success)) => {
+            let mut parts = Vec::new();
+            for item in success.content {
+                match item.content {
+                    Some(agent::mcp_tool_result_content_item::Content::Text(text)) => {
+                        parts.push(text.text)
+                    }
+                    Some(agent::mcp_tool_result_content_item::Content::Image(image)) => {
+                        parts.push(format!("[image: {}]", image.mime_type))
+                    }
+                    None => {}
+                }
+            }
+            if parts.is_empty() {
+                (format!("MCP 工具执行完成（无文本输出）"), success.is_error)
+            } else {
+                (parts.join("\n"), success.is_error)
+            }
+        }
+        Some(agent::mcp_result::Result::Error(error)) => (error.error, true),
+        Some(agent::mcp_result::Result::Rejected(rejected)) => {
+            (format!("MCP 工具调用被拒绝：{}", rejected.reason), true)
+        }
+        Some(agent::mcp_result::Result::PermissionDenied(denied)) => {
+            (format!("MCP 工具调用缺少权限：{}", denied.error), true)
+        }
+        Some(agent::mcp_result::Result::ToolNotFound(missing)) => (
+            format!("MCP 工具不存在：{}", missing.name),
+            true,
+        ),
+        Some(agent::mcp_result::Result::ServerNotFound(missing)) => {
+            (format!("MCP 服务不存在：{}", missing.name), true)
+        }
+        Some(agent::mcp_result::Result::Approved(_)) => {
+            ("MCP 工具调用已批准但未返回结果".into(), true)
+        }
+        None => ("MCP 工具返回空结果".into(), true),
     }
 }
 

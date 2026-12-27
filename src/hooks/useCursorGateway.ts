@@ -222,6 +222,58 @@ export function useTestCursorModel() {
   });
 }
 
+export function useBatchTestCursorModels() {
+  const { t } = useTranslation();
+  const invalidate = useInvalidateCursor();
+  return useMutation({
+    mutationFn: (providerId?: string) => cursorGatewayApi.batchTest(providerId),
+    onSuccess: (batch) => {
+      invalidate();
+      if (batch.total === 0) {
+        toast.info(t("cursorGateway.toast.batchEmpty"));
+      } else if (batch.failed === 0) {
+        toast.success(
+          t("cursorGateway.toast.batchOk", {
+            passed: batch.passed,
+            total: batch.total,
+          }),
+        );
+      } else {
+        toast.error(
+          t("cursorGateway.toast.batchPartial", {
+            passed: batch.passed,
+            failed: batch.failed,
+            total: batch.total,
+          }),
+        );
+      }
+    },
+    onError: (error: unknown) => {
+      toast.error(errorMessage(error));
+    },
+  });
+}
+
+export function useProbeCursorTabNodes() {
+  const { t } = useTranslation();
+  return useMutation({
+    mutationFn: () => cursorGatewayApi.probeTabNodes(),
+    onSuccess: (results) => {
+      const ok = results.filter((item) => item.ok).length;
+      if (results.length === 0) {
+        toast.info(t("cursorGateway.toast.probeEmpty"));
+      } else {
+        toast.success(
+          t("cursorGateway.toast.probeDone", { ok, total: results.length }),
+        );
+      }
+    },
+    onError: (error: unknown) => {
+      toast.error(errorMessage(error));
+    },
+  });
+}
+
 export function useInstallGatewayCa() {
   const { t } = useTranslation();
   const invalidate = useInvalidateCursor();

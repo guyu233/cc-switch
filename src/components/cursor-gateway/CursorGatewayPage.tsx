@@ -52,6 +52,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import {
   useClearCursorDiagnostics,
+  useBatchTestCursorModels,
   useCursorAccountState,
   useCursorCatalogView,
   useCursorFeatureSettings,
@@ -69,6 +70,7 @@ import {
   useForceDisableCursorGateway,
   useForceRestoreCursorAccount,
   useInstallGatewayCa,
+  useProbeCursorTabNodes,
   useRemoveGatewayCa,
   useSaveCursorFeatureSettings,
   useSaveCursorProvider,
@@ -87,6 +89,7 @@ import type {
   CursorGatewayStatus,
   CursorModelCapabilities,
   CursorProtocol,
+  CursorTabProbeResult,
 } from "@/lib/api/cursorGateway";
 
 type ModelFilter = "all" | "selected";
@@ -150,6 +153,7 @@ export function CursorGatewayPage() {
   const setEnabled = useSetCursorGatewayEnabled();
   const forceDisable = useForceDisableCursorGateway();
   const testModel = useTestCursorModel();
+  const batchTest = useBatchTestCursorModels();
 
   const providers = useMemo(() => catalog?.providers ?? [], [catalog]);
   const selectedCount = catalog?.selectedCount ?? 0;
@@ -248,6 +252,19 @@ export function CursorGatewayPage() {
           <div className="flex flex-wrap items-center gap-2">
             {status && !status.caTrusted && <CaInstallButton small />}
             <SelfCheckButton />
+            <Button
+              variant="neutral"
+              size="compact"
+              disabled={batchTest.isPending}
+              onClick={() => batchTest.mutate(selectedProviderId ?? undefined)}
+            >
+              {batchTest.isPending && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              {selectedProviderId
+                ? t("cursorGateway.actions.batchTestProvider")
+                : t("cursorGateway.actions.batchTestAll")}
+            </Button>
             <Button
               variant="neutral"
               size="compact"
@@ -712,6 +729,8 @@ export function FeatureRoutingCard() {
   const { t } = useTranslation();
   const query = useCursorFeatureSettings();
   const save = useSaveCursorFeatureSettings();
+  const probe = useProbeCursorTabNodes();
+  const [probeResults, setProbeResults] = useState<CursorTabProbeResult[]>([]);
   const [draft, setDraft] = useState<CursorFeatureSettings | null>(null);
   useEffect(() => {
     if (query.data) setDraft(query.data);
@@ -771,6 +790,45 @@ export function FeatureRoutingCard() {
                 })
               }
             />
+          )}
+          {draft.tab.mode !== "official" && (
+            <div className="space-y-1 pt-1">
+              <Button
+                variant="outline"
+                size="compact"
+                disabled={probe.isPending}
+                onClick={async () => {
+                  try {
+                    setProbeResults(await probe.mutateAsync());
+                  } catch {
+                    // 错误已由 hook toast 提示
+                  }
+                }}
+              >
+                {probe.isPending
+                  ? t("cursorGateway.features.probing")
+                  : t("cursorGateway.features.probe")}
+              </Button>
+              {probeResults.length > 0 && (
+                <ul className="space-y-0.5 text-[11px] text-fg-3">
+                  {probeResults.map((item) => (
+                    <li key={item.url} className="flex items-center gap-2">
+                      <span
+                        className={
+                          item.ok ? "text-success-text" : "text-warning-text"
+                        }
+                      >
+                        {item.ok
+                          ? t("cursorGateway.features.probeOk")
+                          : t("cursorGateway.features.probeFail")}
+                      </span>
+                      <span className="truncate font-mono">{item.url}</span>
+                      <span>{item.latencyMs}ms</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
           {draft.tab.mode === "custom" && (
             <Input

@@ -5310,7 +5310,9 @@
       "editConnection": "編輯連線",
       "refreshCandidates": "重新整理候選",
       "manualAdd": "手動新增",
-      "deleteProvider": "刪除供應商"
+      "deleteProvider": "刪除供應商",
+      "batchTestAll": "批次測試全部",
+      "batchTestProvider": "批次測試目前供應商"
     },
     "status": {
       "connection": "目前連線",
@@ -5496,7 +5498,12 @@
       "testOk": "模型測試通過（{{ms}}ms · 上游 {{protocol}}）",
       "testFailed": "模型測試失敗：{{error}}",
       "selfCheckOk": "本機自檢通過（未發起模型請求）",
-      "selfCheckIssues": "自檢發現異常，請查看診斷記錄"
+      "selfCheckIssues": "自檢發現異常，請查看診斷記錄",
+      "batchEmpty": "沒有可測試的已啟用模型",
+      "batchOk": "批次測試通過 {{passed}}/{{total}}",
+      "batchPartial": "批次測試：{{passed}} 通過，{{failed}} 失敗（共 {{total}}）",
+      "probeEmpty": "目前不是公共 TAB 模式，無需探測",
+      "probeDone": "TAB 探測完成：{{ok}}/{{total}} 可達"
     },
     "migration": {
       "open": "預覽遷移",
@@ -5527,6 +5534,32 @@
       "disableTitle": "關閉接管 Cursor？",
       "disableDescription": "關閉後會還原接管前的 Cursor 代理設定。確定關閉接管嗎？",
       "disableConfirm": "關閉接管"
+    },
+    "features": {
+      "title": "Feature routing",
+      "description": "Stored in features.json. Empty/disabled values fall back to official Cursor passthrough.",
+      "save": "Save settings",
+      "saved": "Feature routing saved",
+      "tabMode": "TAB mode",
+      "tabOfficial": "Official passthrough (default)",
+      "tabPublicPool": "Public pool relay",
+      "tabCustom": "Custom relay",
+      "nodesPlaceholder": "Node URLs, comma separated",
+      "commitEnable": "Enable local Commit model",
+      "commitProvider": "Provider ID",
+      "commitModel": "Model ID",
+      "moltenRemote": "Molten remote relay URL (empty = local passthrough)",
+      "maxConcurrency": "Max concurrency",
+      "timeoutMs": "Timeout (ms)",
+      "autoUpdate": "Keep auto-update (local routing does not disable it)",
+      "probe": "探測公共節點",
+      "probing": "探測中…",
+      "probeOk": "可達",
+      "probeFail": "不可達"
+    },
+    "form": {
+      "advancedConnection": "進階連線",
+      "advancedConnectionHint": "自訂上游協定、完整 URL 等；僅在使用非預設協定或相容閘道時需要"
     }
   },
   "cursor": {
@@ -5547,7 +5580,39 @@
         "modelIdRequired": "請填寫模型 ID。",
         "upstreamModelRequired": "請填寫上游模型。",
         "modelsRequired": "至少新增一個模型。",
-        "modelIdDuplicate": "模型 ID 不能重複。"
+        "modelIdDuplicate": "模型 ID 不能重複。",
+        "protocol": "上游協定",
+        "protocolHint": "明確選擇連線協定，不依模型名稱猜測。",
+        "protocolOptions": {
+          "openai_chat": "OpenAI Chat Completions",
+          "openai_responses": "OpenAI Responses",
+          "anthropic_messages": "Anthropic Messages",
+          "gemini_native": "Gemini 原生"
+        },
+        "fullUrl": "完整介面網址（不拼接路徑）",
+        "fullUrlHint": "勾選後 baseUrl 就是完整端點網址，閘道不再附加協定路徑。",
+        "advanced": "進階參數",
+        "advancedHint": "留空或跟隨預設時不寫入設定。",
+        "notes": "備註",
+        "reasoningEffort": "推理強度",
+        "contextWindow": "上下文視窗（Token）",
+        "maxOutputTokens": "最大輸出 Token",
+        "cap": {
+          "images": "圖片能力",
+          "thinking": "思考能力",
+          "tools": "工具呼叫"
+        },
+        "inherit": "跟隨預設",
+        "supported": "支援",
+        "unsupported": "不支援",
+        "positiveInteger": "請填寫正整數",
+        "reasoningOptions": {
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "xhigh": "超高",
+          "max": "最大"
+        }
       }
     }
   }

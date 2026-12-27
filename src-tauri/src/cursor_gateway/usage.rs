@@ -240,10 +240,12 @@ mod tests {
             model,
             messages: Vec::new(),
             tools: Vec::new(),
+            mcp_tools: Vec::new(),
             workspace_root: None,
             api_key: "sk-test".into(),
             client_protocol: "h2".into(),
             conversation_id: Some("conv-1".into()),
+            checkpoint_state: None,
             feature: "agent".into(),
             window_type: "ide".into(),
         }
@@ -268,6 +270,7 @@ mod tests {
             duration_ms: 321,
             first_token_ms: Some(45),
             cancelled: false,
+            final_text: String::new(),
         };
         record_client_request(&db, &run, &report, "req-1");
 

@@ -65,6 +65,8 @@ pub struct AppState {
     pub account_cache: AccountCache,
     /// P3b 长会话/checkpoint 内存状态（不落盘，进程退出即清空）。
     pub sessions: Arc<super::session::SessionStore>,
+    /// Molten 请求 ID 关联与取消级联注册表（只保存在途状态）。
+    pub molten_calls: Arc<super::molten::MoltenCallRegistry>,
     /// 仅测试注入：给出时凭据只从这个表读取，不碰进程级内存凭据表，
     /// 避免并行测试互相覆盖凭据造成偶发失败。生产路径保持 `None`。
     pub injected_credentials: Option<HashMap<String, String>>,
@@ -97,6 +99,7 @@ impl AppState {
             data_dir,
             account_cache: AccountCache::new(),
             sessions: Arc::new(super::session::SessionStore::default()),
+            molten_calls: Arc::new(super::molten::MoltenCallRegistry::new()),
             injected_credentials: None,
         })
     }
@@ -149,10 +152,14 @@ pub struct LocalRun {
     pub messages: Vec<ChatMessage>,
     /// 本地工具定义与工作区根目录（接管 Agent 时用于工具循环）。
     pub tools: Vec<super::tools::ToolDefinition>,
+    /// Cursor 下发的 MCP 工具定义（由客户端 ExecServer 通道执行）。
+    pub mcp_tools: Vec<agent::McpToolDefinition>,
     pub workspace_root: Option<std::path::PathBuf>,
     pub api_key: String,
     pub client_protocol: String,
     pub conversation_id: Option<String>,
+    /// 原始 `ConversationStateStructure` bytes：检查点更新原样保留全部客户端字段。
+    pub checkpoint_state: Option<Vec<u8>>,
     /// P3c 元数据：功能分类（agent/tab/commit/checkpoint/mcp/molten/other）。
     pub feature: String,
     /// P3c 元数据：窗口类型（ide/agents_window/remote_agent_host/unknown）。
@@ -171,9 +178,11 @@ struct RunEntry {
 }
 
 /// 按 BidiAppend 的 request_id 记住这次 Run 走本地供应商还是透传上游。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RunHub {
-    inner: Mutex<HashMap<String, RunEntry>>,
+    inner: Arc<Mutex<HashMap<String, RunEntry>>>,
+    /// 已进入 RunSSE 的本地会话：后续 BidiAppend 里的 ExecClientMessage 结果经此转发。
+    followups: Arc<Mutex<HashMap<String, (mpsc::UnboundedSender<Vec<u8>>, Instant)>>>,
 }
 
 impl RunHub {
@@ -223,6 +232,55 @@ impl RunHub {
 
     pub fn remove(&self, request_id: &str) {
         self.lock().remove(request_id);
+    }
+
+    fn followups_lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, (mpsc::UnboundedSender<Vec<u8>>, Instant)>> {
+        self.followups
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// RunSSE 取走本地 Run 时同时挂上后续帧通道，用于 MCP/ExecServer 结果回传。
+    pub fn activate_local(
+        &self,
+        request_id: &str,
+    ) -> Option<(LocalRun, mpsc::UnboundedReceiver<Vec<u8>>)> {
+        let run = match self.lock().remove(request_id)? {
+            RunEntry {
+                route: RouteSnapshot::Local(run),
+                ..
+            } => run,
+            other => {
+                self.lock().insert(
+                    request_id.to_string(),
+                    RunEntry {
+                        route: other.route,
+                        created: other.created,
+                    },
+                );
+                return None;
+            }
+        };
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut followups = self.followups_lock();
+        followups.retain(|_, (_, created)| created.elapsed() < STALE_SESSION);
+        followups.insert(request_id.to_string(), (tx, Instant::now()));
+        Some((run, rx))
+    }
+
+    pub fn route_followup(&self, request_id: &str, payload: &[u8]) -> bool {
+        let mut followups = self.followups_lock();
+        followups.retain(|_, (_, created)| created.elapsed() < STALE_SESSION);
+        match followups.get(request_id) {
+            Some((tx, _)) => tx.send(payload.to_vec()).is_ok(),
+            None => false,
+        }
+    }
+
+    pub fn finish_active(&self, request_id: &str) {
+        self.followups_lock().remove(request_id);
     }
 }
 
@@ -330,11 +388,260 @@ fn usable_model(provider: &ProviderConfig, model: &ModelConfig) -> agent::ModelD
     }
 }
 
+const MODEL_EFFORTS: [(&str, &str); 5] = [
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "Extra High"),
+    ("max", "Max"),
+];
+const MODEL_CONTEXTS: [(&str, &str); 5] = [
+    ("200k", "200K"),
+    ("356k", "356K"),
+    ("500k", "500K"),
+    ("800k", "800K"),
+    ("1m", "1M"),
+];
+const DEFAULT_CONTEXT: &str = "200k";
+
+fn parse_token_count(value: &str) -> Option<u64> {
+    let lower = value.trim().to_ascii_lowercase();
+    let number = lower.trim_end_matches('k').trim_end_matches('m');
+    let parsed: u64 = number.parse().ok()?;
+    if lower.ends_with('k') {
+        Some(parsed.saturating_mul(1_000))
+    } else if lower.ends_with('m') {
+        Some(parsed.saturating_mul(1_000_000))
+    } else {
+        Some(parsed)
+    }
+}
+
+fn format_token_count(tokens: u64) -> String {
+    if tokens >= 1_000_000 && tokens % 1_000_000 == 0 {
+        format!("{}M", tokens / 1_000_000)
+    } else if tokens >= 1_000 && tokens % 1_000 == 0 {
+        format!("{}K", tokens / 1_000)
+    } else {
+        tokens.to_string()
+    }
+}
+
+fn context_options(model: &ModelConfig) -> Vec<(String, String)> {
+    let mut options = MODEL_CONTEXTS
+        .iter()
+        .map(|(value, name)| (value.to_string(), name.to_string()))
+        .collect::<Vec<_>>();
+    if let Some(tokens) = model.context_window.filter(|value| *value > 0) {
+        let duplicate = options
+            .iter()
+            .any(|(value, _)| parse_token_count(value) == Some(tokens));
+        if !duplicate {
+            options.push((tokens.to_string(), format!("{} (Custom)", format_token_count(tokens))));
+        }
+    }
+    options
+}
+
+fn model_parameter_definitions(
+    contexts: &[(String, String)],
+    thinking: bool,
+) -> Vec<agent::ModelParameterDefinition> {
+    let enum_parameter = |values: Vec<agent::EnumParameterValue>| {
+        Some(agent::ModelParameterType {
+            boolean_parameter: None,
+            enum_parameter: Some(agent::EnumParameterDefinition { values }),
+        })
+    };
+    let mut definitions = vec![agent::ModelParameterDefinition {
+        id: "context".into(),
+        name: "Context".into(),
+        markdown_tooltip: Some("Context size used to trigger conversation compaction.".into()),
+        parameter_type: enum_parameter(
+            contexts
+                .iter()
+                .map(|(value, display_name)| agent::EnumParameterValue {
+                    value: value.clone(),
+                    display_name: Some(display_name.clone()),
+                    increases_model_cost: None,
+                    blocked_by_admin_allowlist: None,
+                    markdown_tooltip: None,
+                    model_picker_badges: Vec::new(),
+                })
+                .collect(),
+        ),
+        is_cycleable_by_hotkey: Some(false),
+    }];
+    if thinking {
+        definitions.push(agent::ModelParameterDefinition {
+            id: "reasoning".into(),
+            name: "Effort".into(),
+            markdown_tooltip: Some("Effort the model uses to generate its response.".into()),
+            parameter_type: enum_parameter(
+                MODEL_EFFORTS
+                    .iter()
+                    .map(|(value, display_name)| agent::EnumParameterValue {
+                        value: (*value).into(),
+                        display_name: Some((*display_name).into()),
+                        increases_model_cost: None,
+                        blocked_by_admin_allowlist: None,
+                        markdown_tooltip: None,
+                        model_picker_badges: Vec::new(),
+                    })
+                    .collect(),
+            ),
+            is_cycleable_by_hotkey: Some(true),
+        });
+    }
+    definitions.push(agent::ModelParameterDefinition {
+        id: "fast".into(),
+        name: "Fast".into(),
+        markdown_tooltip: Some("Significantly faster but consumes more usage".into()),
+        parameter_type: Some(agent::ModelParameterType {
+            boolean_parameter: Some(agent::BooleanParameterDefinition {
+                values: vec![
+                    agent::BooleanParameterValue {
+                        value: "false".into(),
+                        display_name: None,
+                        increases_model_cost: None,
+                        default_blocked_in_admin_allowlist: None,
+                        hide_from_user_picker_when_admin_blocked: None,
+                    },
+                    agent::BooleanParameterValue {
+                        value: "true".into(),
+                        display_name: Some("Fast".into()),
+                        increases_model_cost: Some(true),
+                        default_blocked_in_admin_allowlist: None,
+                        hide_from_user_picker_when_admin_blocked: None,
+                    },
+                ],
+            }),
+            enum_parameter: None,
+        }),
+        is_cycleable_by_hotkey: Some(false),
+    });
+    definitions
+}
+
+fn model_variants(
+    model: &ModelConfig,
+    provider: &ProviderConfig,
+    contexts: &[(String, String)],
+    thinking: bool,
+) -> Vec<agent::ModelVariantConfig> {
+    let base_name = format!("{} · {}", model.display(), provider.name);
+    let efforts: Vec<Option<(&str, &str)>> = if thinking {
+        MODEL_EFFORTS.iter().map(|effort| Some(*effort)).collect()
+    } else {
+        vec![None]
+    };
+    let mut variants = Vec::new();
+    for (context, context_name) in contexts {
+        for effort in &efforts {
+            for fast in [false, true] {
+                let mut suffix = Vec::new();
+                if context != DEFAULT_CONTEXT {
+                    suffix.push(context_name.clone());
+                }
+                if let Some((_, effort_name)) = effort {
+                    suffix.push((*effort_name).to_string());
+                }
+                if fast {
+                    suffix.push("Fast".into());
+                }
+                let suffix_text = if suffix.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", suffix.join(" · "))
+                };
+                let display_name = format!("{base_name}{suffix_text}");
+                let is_default = context == DEFAULT_CONTEXT
+                    && !fast
+                    && (*effort).is_none_or(|(value, _)| value == "high");
+                let mut parameter_values = vec![agent::ModelParameterValue {
+                    id: "context".into(),
+                    value: context.clone(),
+                }];
+                if let Some((effort, _)) = effort {
+                    parameter_values.push(agent::ModelParameterValue {
+                        id: "reasoning".into(),
+                        value: (*effort).into(),
+                    });
+                }
+                parameter_values.push(agent::ModelParameterValue {
+                    id: "fast".into(),
+                    value: fast.to_string(),
+                });
+                let legacy_slug = format!(
+                    "{}-{}{}{}",
+                    model.id,
+                    context,
+                    effort
+                        .map(|(value, _)| format!("-{value}"))
+                        .unwrap_or_default(),
+                    if fast { "-fast" } else { "" }
+                );
+                variants.push(agent::ModelVariantConfig {
+                    parameter_values,
+                    display_name: display_name.clone(),
+                    is_max_mode: false,
+                    is_default_max_config: is_default.then_some(true),
+                    is_default_non_max_config: is_default.then_some(true),
+                    tooltip_data: Some(agent::TooltipData {
+                        markdown_content: Some(format!(
+                            "{} · {} via CC Switch",
+                            model.display(),
+                            provider.name
+                        )),
+                    }),
+                    tagline: None,
+                    display_name_outside_picker: Some(display_name),
+                    variant_string_representation: Some(match effort {
+                        Some((value, _)) => format!(
+                            "{}[context={context},reasoning={value},fast={fast}]",
+                            model.id
+                        ),
+                        None => format!("{}[context={context},fast={fast}]", model.id),
+                    }),
+                    legacy_slug: Some(legacy_slug),
+                });
+            }
+        }
+    }
+    variants
+}
+
+fn apply_requested_parameters(model: &mut ModelConfig, requested: &agent::RequestedModel) {
+    for parameter in &requested.parameters {
+        match parameter.id.trim() {
+            "reasoning" => {
+                let value = parameter.value.trim().to_ascii_lowercase();
+                if matches!(value.as_str(), "low" | "medium" | "high" | "xhigh" | "max") {
+                    model.reasoning_effort = Some(value);
+                }
+            }
+            "context" => {
+                if let Some(tokens) = parse_token_count(&parameter.value).filter(|value| *value > 0) {
+                    model.context_window = Some(tokens);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn available_addition(config: &GatewayConfig) -> Vec<u8> {
     let mut model_names = Vec::new();
     let mut models = Vec::new();
     for (provider, model) in config.models() {
         model_names.push(model.id.clone());
+        let contexts = context_options(model);
+        let thinking = model.capabilities.thinking.unwrap_or(true);
+        let variants = model_variants(model, provider, &contexts, thinking);
+        let legacy_slugs = variants
+            .iter()
+            .filter_map(|variant| variant.legacy_slug.clone())
+            .collect();
         models.push(agent::AvailableModel {
             name: model.id.clone(),
             default_on: true,
@@ -350,11 +657,39 @@ fn available_addition(config: &GatewayConfig) -> Vec<u8> {
             // 能力未解析时保持未知（None），不伪装成支持。
             supports_thinking: model.capabilities.thinking,
             supports_images: model.capabilities.images,
+            supports_max_mode: Some(true),
+            supports_non_max_mode: Some(true),
+            context_token_limit: model
+                .context_window
+                .or(Some(200_000))
+                .map(|value| value.min(i32::MAX as u64) as i32),
             client_display_name: Some(format!("{} ({})", model.display(), provider.name)),
+            tooltip_data_for_max_mode: Some(agent::TooltipData {
+                markdown_content: Some(format!(
+                    "{} · {} via CC Switch",
+                    model.display(),
+                    provider.name
+                )),
+            }),
+            is_recommended_for_background_composer: Some(false),
             server_model_name: Some(model.id.clone()),
             supports_plan_mode: Some(true),
+            is_user_added: Some(true),
             inputbox_short_model_name: Some(model.display().to_string()),
+            supports_sandboxing: Some(true),
             supports_cmd_k: Some(false),
+            parameter_definitions: model_parameter_definitions(&contexts, thinking),
+            variants,
+            is_hidden: Some(false),
+            legacy_slugs,
+            named_model_section_index: Some(1),
+            visible_in_routed_model_view: Some(true),
+            vendor_name: Some(provider.name.clone()),
+            model_picker_badges: vec![agent::ModelPickerBadge {
+                label: provider.name.clone(),
+                variant: 1,
+                dismiss_on_selection: false,
+            }],
         });
     }
     agent::AvailableModelsAddition {
@@ -717,8 +1052,16 @@ fn route_bidi(
     };
     let message = agent::AgentClientMessage::decode(payload.as_slice())
         .map_err(|error| AppError::Config(format!("decode AgentClientMessage: {error}")))?;
+    let checkpoint_state = proto::extract_len_field(&payload, 1)
+        .and_then(|run_request| proto::extract_len_field(&run_request, 1));
     let Some(agent::agent_client_message::Message::RunRequest(run)) = message.message else {
-        // 后续帧（心跳、工具结果等）：本地会话内部消化，上游会话继续透传。
+        // 后续帧（心跳、MCP/Exec 结果等）：先交给已激活的本地会话；其余本地会话内部消化。
+        if state
+            .hub
+            .route_followup(&request_id, payload.as_slice())
+        {
+            return Ok(BidiDecision::Local);
+        }
         return Ok(if state.hub.is_local(&request_id) {
             BidiDecision::Local
         } else {
@@ -738,8 +1081,12 @@ fn route_bidi(
         });
     let config = state.config.load()?;
     if let Some((provider, model)) = model_id.and_then(|id| config.find_model(id)) {
+        let mut model = model.clone();
+        if let Some(requested) = run.requested_model.as_ref() {
+            apply_requested_parameters(&mut model, requested);
+        }
+        let mut record = DiagnosticRecord::new("chat", "missing_credentials");
         let Some(api_key) = state.resolve_api_key(&provider.id) else {
-            let mut record = DiagnosticRecord::new("client_request", "error");
             record.request_source = "cursor_official".into();
             record.provider_id = Some(provider.id.clone());
             record.provider_name = Some(provider.name.clone());
@@ -760,10 +1107,16 @@ fn route_bidi(
                 model: model.clone(),
                 messages: run::build_messages(&run),
                 tools: run::tool_definitions_for(&run),
+                mcp_tools: run
+                    .mcp_tools
+                    .as_ref()
+                    .map(|tools| tools.mcp_tools.clone())
+                    .unwrap_or_default(),
                 workspace_root: run::workspace_root_for(&run),
                 api_key,
                 client_protocol: client_protocol.to_string(),
                 conversation_id: run.conversation_id.clone(),
+                checkpoint_state,
                 feature: features::classify_feature("/aiserver.v1.BidiService/BidiAppend").to_string(),
                 window_type: window_type.to_string(),
             },
@@ -804,13 +1157,16 @@ async fn run_sse(State(state): State<Arc<AppState>>, request: Request<Body>) -> 
         }
         sleep(ROUTE_WAIT_INTERVAL).await;
     }
-    match route {
-        Some(RouteSnapshot::Local(run)) => {
-            state.hub.remove(&id.request_id);
-            local_run_response(&state, run, id.request_id.clone())
-        }
+    let local = match route {
+        Some(RouteSnapshot::Local(_)) => state.hub.activate_local(&id.request_id),
+        _ => None,
+    };
+    if let Some((run, followup_rx)) = local {
+        return local_run_response(&state, run, id.request_id.clone(), followup_rx);
+    }
+    {
         // 上游会话，或等不到对应的 BidiAppend：交回真实上游处理。
-        _ => {
+        {
             let mut record = DiagnosticRecord::new("client_request", "ok");
             let feature = features::classify_feature(&path);
             let window_type = features::classify_window(&path, user_agent.as_deref());
@@ -847,12 +1203,18 @@ fn window_type_from_headers(user_agent: Option<&str>) -> String {
     features::classify_window("/aiserver.v1.BidiService/BidiAppend", user_agent).to_string()
 }
 
-fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Response<Body> {
+fn local_run_response(
+    state: &AppState,
+    run: LocalRun,
+    request_id: String,
+    followup_rx: mpsc::UnboundedReceiver<Vec<u8>>,
+) -> Response<Body> {
     let (tx, mut rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(64);
     let http = state.http.clone();
     let db = state.db.clone();
     let diagnostics_log = state.diagnostics.clone();
     let sessions = state.sessions.clone();
+    let hub = state.hub.clone();
     let network_preference = state.network_preference();
     tokio::spawn(async move {
         let report =
@@ -863,10 +1225,14 @@ fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Re
                 &run.api_key,
                 &run.messages,
                 &run.tools,
+                &run.mcp_tools,
                 run.workspace_root.as_deref(),
+                run.checkpoint_state.as_deref(),
+                Some(followup_rx),
                 tx,
             )
             .await;
+        hub.finish_active(&request_id);
         let outcome = report.outcome.as_ref();
         let result = if report.cancelled {
             "cancelled"
@@ -903,20 +1269,22 @@ fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Re
             usage::record_client_request(db, &run, &report, &request_id);
         }
         if let Some(conv) = run.conversation_id.as_deref() {
-            // 长会话状态只保存在内存：记录本轮模型/结果元数据并自动压缩 + checkpoint。
-            sessions.record_turn(
-                conv,
-                "user",
-                &format!(
-                    "model={} feature={} window={}",
-                    run.model.id, run.feature, run.window_type
-                ),
-            );
-            sessions.record_turn(
-                conv,
-                "assistant",
-                &format!("result={result} status={} ms={}", report.status_code(), report.duration_ms),
-            );
+            // 长会话状态只保存在内存：记录本轮用户输入/最终回答并自动压缩 + checkpoint。
+            let user_text = run
+                .messages
+                .iter()
+                .rev()
+                .find(|message| message.role == "user")
+                .map(|message| message.text_content())
+                .unwrap_or_default();
+            let user_text: String = user_text.chars().take(4_000).collect();
+            let reply_text: String = report.final_text.chars().take(8_000).collect();
+            if !user_text.is_empty() {
+                sessions.record_turn(conv, "user", &user_text);
+            }
+            if !reply_text.is_empty() {
+                sessions.record_turn(conv, "assistant", &reply_text);
+            }
             sessions.with_session(conv, |state| {
                 if state.turns.len() >= 120 {
                     state.save_checkpoint("auto");
@@ -1335,6 +1703,7 @@ mod tests {
             requested_model: Some(agent::RequestedModel {
                 model_id: "ccswitch-mock".into(),
                 max_mode: false,
+                parameters: Vec::new(),
             }),
             conversation_id: Some("conv-1".into()),
         };
