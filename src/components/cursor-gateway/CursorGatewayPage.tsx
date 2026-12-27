@@ -54,6 +54,7 @@ import {
   useClearCursorDiagnostics,
   useCursorAccountState,
   useCursorCatalogView,
+  useCursorFeatureSettings,
   useCursorExportReport,
   useCursorGatewayDiagnostics,
   useCursorGatewayStatus,
@@ -69,6 +70,7 @@ import {
   useForceRestoreCursorAccount,
   useInstallGatewayCa,
   useRemoveGatewayCa,
+  useSaveCursorFeatureSettings,
   useSaveCursorProvider,
   useSetCursorAccountSimulation,
   useSetCursorGatewayEnabled,
@@ -81,6 +83,7 @@ import type {
   CatalogModelView,
   CatalogProviderView,
   CatalogView,
+  CursorFeatureSettings,
   CursorGatewayStatus,
   CursorModelCapabilities,
   CursorProtocol,
@@ -335,6 +338,8 @@ export function CursorGatewayPage() {
         )}
 
         <AccountSimulationCard />
+
+        <FeatureRoutingCard />
 
         <div className="space-y-3">
           <p className="text-sm text-fg-2">
@@ -694,6 +699,193 @@ function AccountSimulationCard() {
         {state.journalPending && (
           <span>{t("cursorGateway.account.journalPending")}</span>
         )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 功能路由设置（P3b/P4）：TAB / Commit / Molten / 自动更新保留值。
+ * 全部保存到 features.json；关闭或留空时相应功能回退官方透传。
+ */
+function FeatureRoutingCard() {
+  const { t } = useTranslation();
+  const query = useCursorFeatureSettings();
+  const save = useSaveCursorFeatureSettings();
+  const [draft, setDraft] = useState<CursorFeatureSettings | null>(null);
+  useEffect(() => {
+    if (query.data) setDraft(query.data);
+  }, [query.data]);
+  if (!draft) return null;
+  const commit = draft.commit;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(query.data);
+  return (
+    <section className={CARD_CLASS} aria-label={t("cursorGateway.features.title")}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-sm font-medium text-fg-1">
+            {t("cursorGateway.features.title")}
+          </h2>
+          <p className="text-xs text-fg-3">
+            {t("cursorGateway.features.description")}
+          </p>
+        </div>
+        <Button
+          size="compact"
+          disabled={!dirty || save.isPending}
+          onClick={() => save.mutate(draft)}
+        >
+          {t("cursorGateway.features.save")}
+        </Button>
+      </div>
+      <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
+        <div className="space-y-1">
+          <Label>{t("cursorGateway.features.tabMode")}</Label>
+          <select
+            className={fieldClass}
+            value={draft.tab.mode}
+            onChange={(e) => {
+              const mode = e.target.value;
+              if (mode === "official") setDraft({ ...draft, tab: { mode: "official" } });
+              else if (mode === "public_pool")
+                setDraft({ ...draft, tab: { mode: "public_pool", nodes: [], sticky: null } });
+              else setDraft({ ...draft, tab: { mode: "custom", url: "" } });
+            }}
+          >
+            <option value="official">{t("cursorGateway.features.tabOfficial")}</option>
+            <option value="public_pool">{t("cursorGateway.features.tabPublicPool")}</option>
+            <option value="custom">{t("cursorGateway.features.tabCustom")}</option>
+          </select>
+          {draft.tab.mode === "public_pool" && (
+            <Input
+              value={draft.tab.nodes.join(", ")}
+              placeholder={t("cursorGateway.features.nodesPlaceholder")}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  tab: {
+                    mode: "public_pool",
+                    nodes: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                    sticky: null,
+                  },
+                })
+              }
+            />
+          )}
+          {draft.tab.mode === "custom" && (
+            <Input
+              value={draft.tab.url}
+              placeholder="https://"
+              onChange={(e) =>
+                setDraft({ ...draft, tab: { mode: "custom", url: e.target.value } })
+              }
+            />
+          )}
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              checked={!!commit}
+              aria-label={t("cursorGateway.features.commitEnable")}
+              onCheckedChange={(checked) =>
+                setDraft({
+                  ...draft,
+                  commit: checked
+                    ? { provider_id: "", model_id: "", prompt_language: "zh-CN" }
+                    : null,
+                })
+              }
+            />
+            <Label>{t("cursorGateway.features.commitEnable")}</Label>
+          </div>
+          {commit && (
+            <div className="grid gap-2">
+              <Input
+                value={commit.provider_id}
+                placeholder={t("cursorGateway.features.commitProvider")}
+                onChange={(e) =>
+                  setDraft({ ...draft, commit: { ...commit, provider_id: e.target.value } })
+                }
+              />
+              <Input
+                value={commit.model_id}
+                placeholder={t("cursorGateway.features.commitModel")}
+                onChange={(e) =>
+                  setDraft({ ...draft, commit: { ...commit, model_id: e.target.value } })
+                }
+              />
+              <Input
+                value={commit.prompt_language}
+                placeholder="zh-CN / en"
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    commit: { ...commit, prompt_language: e.target.value },
+                  })
+                }
+              />
+            </div>
+          )}
+        </div>
+        <div className="space-y-1">
+          <Label>{t("cursorGateway.features.moltenRemote")}</Label>
+          <Input
+            value={draft.molten.remote_url ?? ""}
+            placeholder="http://127.0.0.1:port"
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                molten: { ...draft.molten, remote_url: e.target.value.trim() || null },
+              })
+            }
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <Label>{t("cursorGateway.features.maxConcurrency")}</Label>
+            <Input
+              type="number"
+              min={1}
+              value={draft.molten.max_concurrency}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  molten: {
+                    ...draft.molten,
+                    max_concurrency: Math.max(1, Number(e.target.value) || 1),
+                  },
+                })
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>{t("cursorGateway.features.timeoutMs")}</Label>
+            <Input
+              type="number"
+              min={1000}
+              value={draft.molten.timeout_ms}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  molten: {
+                    ...draft.molten,
+                    timeout_ms: Math.max(1000, Number(e.target.value) || 1000),
+                  },
+                })
+              }
+            />
+          </div>
+        </div>
+        <div className="flex items-center gap-2 sm:col-span-2">
+          <Switch
+            checked={draft.auto_update !== false}
+            aria-label={t("cursorGateway.features.autoUpdate")}
+            onCheckedChange={(checked) =>
+              setDraft({ ...draft, auto_update: checked })
+            }
+          />
+          <span className="text-fg-2">{t("cursorGateway.features.autoUpdate")}</span>
+        </div>
       </div>
     </section>
   );

@@ -231,6 +231,30 @@ impl CursorGateway {
         Ok(report)
     }
 
+    /// P3b/P4 功能路由设置（TAB / Commit / Molten / 自动更新保留值），存于 features.json。
+    pub fn feature_settings(&self) -> super::runtime::FeatureSettings {
+        super::runtime::FeatureSettings::load(&self.data_dir)
+    }
+
+    pub fn save_feature_settings(
+        &self,
+        settings: &super::runtime::FeatureSettings,
+    ) -> Result<super::runtime::FeatureSettings, AppError> {
+        if settings.molten.max_concurrency == 0 {
+            return Err(AppError::InvalidInput("molten.max_concurrency 必须 >= 1".into()));
+        }
+        if settings.molten.timeout_ms == 0 {
+            return Err(AppError::InvalidInput("molten.timeout_ms 必须 >= 1".into()));
+        }
+        if let Some(commit) = &settings.commit {
+            if commit.provider_id.trim().is_empty() || commit.model_id.trim().is_empty() {
+                return Err(AppError::InvalidInput("Commit 配置需要 provider_id 与 model_id".into()));
+            }
+        }
+        settings.save(&self.data_dir).map_err(AppError::Config)?;
+        Ok(settings.clone())
+    }
+
     /// 独立开关：默认关闭；开启时一次性说明由前端确认，后端只持久化与执行注入；
     /// 关闭时立即还原已注入的账号状态；接管运行中切换则立刻生效。
     pub async fn set_account_simulation(

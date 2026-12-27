@@ -2110,6 +2110,8 @@ pub fn run() {
             cursor_gateway::commands::cursor_gateway_account_status,
             cursor_gateway::commands::cursor_gateway_set_account_simulation,
             cursor_gateway::commands::cursor_gateway_force_restore_account,
+            cursor_gateway::commands::cursor_gateway_feature_settings,
+            cursor_gateway::commands::cursor_gateway_save_feature_settings,
             cursor_gateway::commands::cursor_gateway_export_report,
             cursor_gateway::commands::cursor_catalog_view,
             cursor_gateway::commands::cursor_catalog_protocol_presets,

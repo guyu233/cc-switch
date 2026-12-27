@@ -5526,6 +5526,24 @@
       "forceRestore": "强制还原账号状态",
       "restoreDone": "账号状态已还原",
       "toggleFailed": "切换本地模拟失败：{{error}}"
+    },
+    "features": {
+      "title": "功能路由设置",
+      "description": "统一保存 TAB / Commit / Molten 与自动更新保留值；留空或关闭时回退 Cursor 官方透传。",
+      "save": "保存设置",
+      "saved": "功能路由设置已保存",
+      "tabMode": "TAB 模式",
+      "tabOfficial": "官方透传（默认）",
+      "tabPublicPool": "公共节点中继",
+      "tabCustom": "自定义中继",
+      "nodesPlaceholder": "节点地址，逗号分隔",
+      "commitEnable": "启用本地 Commit 模型",
+      "commitProvider": "供应商 ID",
+      "commitModel": "模型 ID",
+      "moltenRemote": "Molten 远端中继地址（留空本机透传）",
+      "maxConcurrency": "最大并发",
+      "timeoutMs": "超时（毫秒）",
+      "autoUpdate": "保留自动更新（本地路由不关闭）"
     }
   },
   "cursor": {

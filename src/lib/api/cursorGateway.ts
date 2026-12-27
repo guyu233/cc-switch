@@ -278,6 +278,28 @@ export interface CursorAccountRestoreReport {
   restoredKeys: string[];
 }
 
+export type CursorTabMode =
+  | { mode: "official" }
+  | { mode: "public_pool"; nodes: string[]; sticky?: string | null }
+  | { mode: "custom"; url: string };
+
+export interface CursorCommitConfig {
+  provider_id: string;
+  model_id: string;
+  prompt_language: string;
+}
+
+export interface CursorFeatureSettings {
+  tab: CursorTabMode;
+  commit: CursorCommitConfig | null;
+  molten: {
+    remote_url: string | null;
+    max_concurrency: number;
+    timeout_ms: number;
+  };
+  auto_update: boolean | null;
+}
+
 export interface CursorTestRequest {
   clientModelId?: string;
   providerId?: string;
@@ -346,6 +368,14 @@ export const cursorGatewayApi = {
     }),
   testModel: (request: CursorTestRequest) =>
     call<CursorTestResult>("cursor_catalog_test_model", { request }),
+
+  // 功能路由设置（TAB / Commit / Molten / 自动更新保留值）
+  featureSettings: () =>
+    call<CursorFeatureSettings>("cursor_gateway_feature_settings"),
+  saveFeatureSettings: (settings: CursorFeatureSettings) =>
+    call<CursorFeatureSettings>("cursor_gateway_save_feature_settings", {
+      settings,
+    }),
 
   // 旧原型迁移
   migrationPreview: () =>

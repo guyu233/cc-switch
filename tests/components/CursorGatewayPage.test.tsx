@@ -179,6 +179,15 @@ function mockBackend(options: BackendOptions = {}) {
             journalPending: false,
             journalConflicts: [],
           };
+        case "cursor_gateway_feature_settings":
+          return {
+            tab: { mode: "official" },
+            commit: null,
+            molten: { remote_url: null, max_concurrency: 4, timeout_ms: 30000 },
+            auto_update: null,
+          };
+        case "cursor_gateway_save_feature_settings":
+          return (args as { settings: unknown }).settings;
         case "cursor_gateway_set_account_simulation":
           return {
             enabled: Boolean((args as { enabled?: boolean })?.enabled),

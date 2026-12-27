@@ -858,6 +858,21 @@ pub async fn cursor_gateway_set_account_simulation(
 }
 
 #[tauri::command]
+pub fn cursor_gateway_feature_settings(
+    state: State<'_, CursorGatewayState>,
+) -> super::runtime::FeatureSettings {
+    state.0.feature_settings()
+}
+
+#[tauri::command]
+pub fn cursor_gateway_save_feature_settings(
+    state: State<'_, CursorGatewayState>,
+    settings: super::runtime::FeatureSettings,
+) -> Result<super::runtime::FeatureSettings, String> {
+    state.0.save_feature_settings(&settings).map_err(err)
+}
+
+#[tauri::command]
 pub fn cursor_gateway_force_restore_account(
     state: State<'_, CursorGatewayState>,
 ) -> Result<RestoreReport, String> {

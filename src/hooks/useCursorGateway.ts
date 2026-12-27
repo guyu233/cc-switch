@@ -404,3 +404,27 @@ export function useCursorMigrationRollback() {
     },
   });
 }
+
+export const CURSOR_FEATURES_KEY = ["cursorGatewayFeatures"] as const;
+
+export function useCursorFeatureSettings() {
+  return useQuery({
+    queryKey: CURSOR_FEATURES_KEY,
+    queryFn: cursorGatewayApi.featureSettings,
+  });
+}
+
+export function useSaveCursorFeatureSettings() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidateCursor();
+  return useMutation({
+    mutationFn: cursorGatewayApi.saveFeatureSettings,
+    onSuccess: (settings) => {
+      queryClient.setQueryData(CURSOR_FEATURES_KEY, settings);
+      invalidate();
+      toast.success(t("cursorGateway.features.saved"));
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+}
