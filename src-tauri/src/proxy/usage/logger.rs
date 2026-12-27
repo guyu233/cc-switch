@@ -75,6 +75,22 @@ impl UsageSemantic {
     }
 }
 
+/// Cursor 专属请求来源与诊断维度（只用于 app_type = "cursor" 的行）。
+#[derive(Debug, Clone, Default)]
+pub struct CursorLogMeta {
+    /// `byok`（CCS 本地供应商）或 `cursor_official`（回 Cursor 官方）
+    pub request_source: String,
+    /// `agent` / `tab` / `commit` / `index` / `other`
+    pub feature: String,
+    /// `ide` / `agents_window` / `ssh` / `cli` / `unknown`
+    pub window_type: String,
+    pub upstream_protocol: Option<String>,
+    pub client_protocol: Option<String>,
+    pub error_kind: Option<String>,
+    /// 测试请求：只对账，不进入生产日汇总
+    pub is_test: bool,
+}
+
 /// 请求日志
 #[derive(Debug, Clone)]
 pub struct RequestLog {
@@ -104,6 +120,8 @@ pub struct RequestLog {
     /// 计价档位：Codex 加价（`fast` / `ultrafast_x3` / `ultrafast_x6` / `long_context`，逗号分隔，见 `codex_pricing::pricing_tier`）
     /// 或 DeepSeek 峰谷（`peak` / `off_peak`，见 `peak_pricing`）
     pub pricing_tier: Option<&'static str>,
+    /// Cursor 专属来源/窗口/功能/协议字段；其他应用为 None。
+    pub cursor_meta: Option<CursorLogMeta>,
 }
 
 /// 使用量记录器
@@ -238,9 +256,12 @@ impl<'a> UsageLogger<'a> {
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
                 provider_type, is_streaming, cost_multiplier, created_at, reasoning_effort,
-                pricing_tier
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+                pricing_tier,
+                request_source, window_type, feature, upstream_protocol, client_protocol,
+                error_kind, is_test
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)"
         );
+        let cursor_meta = log.cursor_meta.as_ref();
         let affected_rows = conn
             .execute(
                 &sql,
@@ -272,6 +293,13 @@ impl<'a> UsageLogger<'a> {
                     created_at,
                     self.reasoning_effort,
                     log.pricing_tier,
+                    cursor_meta.map(|meta| meta.request_source.as_str()),
+                    cursor_meta.map(|meta| meta.window_type.as_str()),
+                    cursor_meta.map(|meta| meta.feature.as_str()),
+                    cursor_meta.and_then(|meta| meta.upstream_protocol.as_deref()),
+                    cursor_meta.and_then(|meta| meta.client_protocol.as_deref()),
+                    cursor_meta.and_then(|meta| meta.error_kind.as_deref()),
+                    cursor_meta.map(|meta| meta.is_test as i64).unwrap_or(0),
                 ],
             )
             .map_err(|e| AppError::Database(format!("记录请求日志失败: {e}")))?;
@@ -357,6 +385,7 @@ impl<'a> UsageLogger<'a> {
             is_streaming,
             cost_multiplier: "1.0".to_string(),
             pricing_tier: None,
+            cursor_meta: None,
         };
 
         self.log_request(&log)
@@ -477,6 +506,7 @@ impl<'a> UsageLogger<'a> {
             is_streaming,
             cost_multiplier: multiplier.normalize().to_string(),
             pricing_tier,
+            cursor_meta: None,
         };
 
         self.log_request(&log)
@@ -705,6 +735,7 @@ mod tests {
             is_streaming: true,
             cost_multiplier: "1".to_string(),
             pricing_tier: None,
+            cursor_meta: None,
         }
     }
 
@@ -1116,6 +1147,7 @@ mod tests {
             is_streaming: false,
             cost_multiplier: "1".to_string(),
             pricing_tier: None,
+            cursor_meta: None,
         };
 
         logger.log_request(&log)?;

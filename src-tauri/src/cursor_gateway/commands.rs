@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
+use super::account::{AccountState, RestoreReport};
 use super::adapters::{self, AdapterRequest, ModelOptions};
 use super::catalog::{
     self, CatalogModelView, CatalogRow, CatalogView, DiscoveryCacheStore, ProtocolPreset,
@@ -767,7 +768,7 @@ pub async fn cursor_catalog_test_model(
     record.protocol = Some(settings.protocol.as_str().to_string());
     record.model_id = Some(model.id.clone());
     record.upstream_model = Some(model.upstream_model.clone());
-    record.request_source = "local_gateway_test".into();
+    record.request_source = "byok_test".into();
     record.error_kind = error.as_ref().map(|error| error.kind.to_string());
     record.http_status = error
         .as_ref()
@@ -836,6 +837,32 @@ pub fn cursor_gateway_migration_rollback(
 ) -> Result<usize, String> {
     let gateway = &state.0;
     migration::rollback(gateway.db().map_err(err)?, gateway.data_dir()).map_err(err)
+}
+
+// ---- Q11(B) 账号状态模拟（默认关闭，独立开关） ----
+
+#[tauri::command]
+pub fn cursor_gateway_account_status(
+    state: State<'_, CursorGatewayState>,
+) -> Result<AccountState, String> {
+    state.0.account_status().map_err(err)
+}
+
+#[tauri::command]
+pub async fn cursor_gateway_set_account_simulation(
+    state: State<'_, CursorGatewayState>,
+    enabled: bool,
+) -> Result<AccountState, String> {
+    let gateway = state.0.clone();
+    gateway.set_account_simulation(enabled).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn cursor_gateway_force_restore_account(
+    state: State<'_, CursorGatewayState>,
+) -> Result<RestoreReport, String> {
+    let gateway = &state.0;
+    gateway.force_restore_account().map_err(err)
 }
 
 /// 供前端把「模型视图」转成 JSON 时使用（避免类型漂移的编译期检查）。

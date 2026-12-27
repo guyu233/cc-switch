@@ -271,7 +271,10 @@ impl Database {
             duration_ms INTEGER, status_code INTEGER NOT NULL, error_message TEXT, session_id TEXT,
             provider_type TEXT, is_streaming INTEGER NOT NULL DEFAULT 0,
             cost_multiplier TEXT NOT NULL DEFAULT '1.0', created_at INTEGER NOT NULL,
-            data_source TEXT NOT NULL DEFAULT 'proxy'
+            data_source TEXT NOT NULL DEFAULT 'proxy',
+            request_source TEXT, window_type TEXT, feature TEXT,
+            upstream_protocol TEXT, client_protocol TEXT, error_kind TEXT,
+            is_test INTEGER NOT NULL DEFAULT 0
         )", []).map_err(|e| AppError::Database(e.to_string()))?;
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_request_logs_provider ON proxy_request_logs(provider_id, app_type)", [])
@@ -390,6 +393,19 @@ impl Database {
         Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
         // Codex 的 Fast / 长上下文加价标签，同样只补可空列
         Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
+        // Cursor 请求来源与诊断维度（P3c）：只补可空列 / 带默认值的列，旧库幂等升级。
+        Self::add_column_if_missing(conn, "proxy_request_logs", "request_source", "TEXT")?;
+        Self::add_column_if_missing(conn, "proxy_request_logs", "window_type", "TEXT")?;
+        Self::add_column_if_missing(conn, "proxy_request_logs", "feature", "TEXT")?;
+        Self::add_column_if_missing(conn, "proxy_request_logs", "upstream_protocol", "TEXT")?;
+        Self::add_column_if_missing(conn, "proxy_request_logs", "client_protocol", "TEXT")?;
+        Self::add_column_if_missing(conn, "proxy_request_logs", "error_kind", "TEXT")?;
+        Self::add_column_if_missing(
+            conn,
+            "proxy_request_logs",
+            "is_test",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
         Self::add_column_if_missing(
             conn,
             "session_log_sync",

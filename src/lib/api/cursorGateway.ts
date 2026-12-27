@@ -259,6 +259,25 @@ export interface CursorModelUpsertPayload {
   discovered?: boolean;
 }
 
+/** 账号状态层（Q11 B）：本地模拟 Ultra，不写用量/账单、不改官方额度。 */
+export interface CursorAccountState {
+  enabled: boolean;
+  dbPath: string;
+  dbExists: boolean;
+  injected: boolean;
+  localTokenPresent: boolean;
+  realAccountPresent: boolean;
+  journalPending: boolean;
+  journalConflicts: string[];
+}
+
+export interface CursorAccountRestoreReport {
+  restored: boolean;
+  note: string | null;
+  conflicts: string[];
+  restoredKeys: string[];
+}
+
 export interface CursorTestRequest {
   clientModelId?: string;
   providerId?: string;
@@ -334,4 +353,14 @@ export const cursorGatewayApi = {
   migrationApply: (confirm: boolean) =>
     call<MigrationResult>("cursor_gateway_migration_apply", { confirm }),
   migrationRollback: () => call<number>("cursor_gateway_migration_rollback"),
+
+  // 账号状态层（Q11 B，默认关闭，界面标注「本地模拟」）
+  accountStatus: () =>
+    call<CursorAccountState>("cursor_gateway_account_status"),
+  setAccountSimulation: (enabled: boolean) =>
+    call<CursorAccountState>("cursor_gateway_set_account_simulation", {
+      enabled,
+    }),
+  forceRestoreAccount: () =>
+    call<CursorAccountRestoreReport>("cursor_gateway_force_restore_account"),
 };

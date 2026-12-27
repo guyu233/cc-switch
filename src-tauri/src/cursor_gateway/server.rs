@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::time::sleep;
 
+use super::account_response::{self, AccountCache, RpcKind};
 use super::catalog;
 use super::config::{ConfigStore, GatewayConfig, ModelConfig, ProviderConfig};
 use super::diagnostics::{self, DiagnosticLog, DiagnosticRecord};
@@ -59,6 +60,8 @@ pub struct AppState {
     pub db: Option<Database>,
     pub diagnostics: DiagnosticLog,
     pub data_dir: PathBuf,
+    /// Q11(B) 响应层 Free 权益缓存（按 token SHA-256，TTL 5 分钟）。
+    pub account_cache: AccountCache,
     /// 仅测试注入：给出时凭据只从这个表读取，不碰进程级内存凭据表，
     /// 避免并行测试互相覆盖凭据造成偶发失败。生产路径保持 `None`。
     pub injected_credentials: Option<HashMap<String, String>>,
@@ -89,6 +92,7 @@ impl AppState {
             db: None,
             diagnostics,
             data_dir,
+            account_cache: AccountCache::new(),
             injected_credentials: None,
         })
     }
@@ -96,6 +100,10 @@ impl AppState {
     pub fn with_db(mut self, db: Database) -> Self {
         self.db = Some(db);
         self
+    }
+
+    fn account_enabled(&self) -> bool {
+        super::account::is_enabled(&self.data_dir)
     }
 
     fn network_preference(&self) -> String {
@@ -719,7 +727,7 @@ fn route_bidi(
     if let Some((provider, model)) = model_id.and_then(|id| config.find_model(id)) {
         let Some(api_key) = state.resolve_api_key(&provider.id) else {
             let mut record = DiagnosticRecord::new("client_request", "error");
-            record.request_source = "local_gateway".into();
+            record.request_source = "cursor_official".into();
             record.provider_id = Some(provider.id.clone());
             record.provider_name = Some(provider.name.clone());
             record.protocol = Some(provider.protocol.as_str().to_string());
@@ -781,7 +789,7 @@ async fn run_sse(State(state): State<Arc<AppState>>, request: Request<Body>) -> 
         // 上游会话，或等不到对应的 BidiAppend：交回真实上游处理。
         _ => {
             let mut record = DiagnosticRecord::new("client_request", "ok");
-            record.request_source = "upstream_passthrough".into();
+            record.request_source = "cursor_official".into();
             record.client_protocol = client_protocol;
             record.network_preference = state.network_preference();
             record.detail = Some("forwarded to Cursor upstream (official model or unmanaged session)".into());
@@ -821,7 +829,7 @@ fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Re
             .and_then(|value| value.upstream_protocol.clone())
             .unwrap_or_else(|| "unknown".to_string());
         record.client_protocol = run.client_protocol.clone();
-        record.request_source = "local_gateway".into();
+        record.request_source = "byok".into();
         record.error_kind = report.error.as_ref().map(|error| error.kind.to_string());
         record.http_status = Some(report.status_code());
         record.input_tokens = outcome.and_then(|value| value.input_tokens);
@@ -857,7 +865,79 @@ fn local_run_response(state: &AppState, run: LocalRun, request_id: String) -> Re
 // ---- 透传上游 ----
 
 async fn forward(State(state): State<Arc<AppState>>, request: Request<Body>) -> Response<Body> {
+    if state.account_enabled() {
+        return account_intercept(&state, request).await;
+    }
     forward_response(&state, request).await
+}
+
+/// Q11(B) 账号/用量/Stripe 响应层拦截。仅开关开启时进入；其余请求原样透传。
+async fn account_intercept(state: &AppState, request: Request<Body>) -> Response<Body> {
+    let path = request.uri().path().to_string();
+    let method = request.method().clone();
+    if method == axum::http::Method::POST {
+        if let Some(kind) = RpcKind::parse(&path) {
+            let local_token = account_response::uses_local_token(request.headers());
+            let cached_free = kind.uses_free_cache()
+                && state.account_cache.is_confirmed_free(request.headers());
+            if local_token || cached_free {
+                let _ = axum::body::to_bytes(request.into_body(), MAX_BODY).await;
+                return proto_response(account_response::local_rpc_bytes(kind, Utc::now()));
+            }
+            return forward_response(state, request).await;
+        }
+    }
+    if method == axum::http::Method::GET && account_response::is_stripe_profile_path(&path) {
+        return stripe_profile_intercept(state, request).await;
+    }
+    forward_response(state, request).await
+}
+
+async fn stripe_profile_intercept(state: &AppState, request: Request<Body>) -> Response<Body> {
+    let origin = request.headers().get(header::ORIGIN).cloned();
+    if account_response::uses_local_token(request.headers()) {
+        let _ = axum::body::to_bytes(request.into_body(), MAX_BODY).await;
+        return account_response::local_stripe_response(origin.as_ref());
+    }
+    let (parts, body) = request.into_parts();
+    let headers = parts.headers.clone();
+    let body = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(bytes) => bytes,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
+    let upstream = match forward_buffered(state, parts, body).await {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            if state.account_cache.is_confirmed_free(&headers) {
+                log::warn!("[CursorAccount] stripe upstream failed; using cached Free fallback");
+                return account_response::local_stripe_response(origin.as_ref());
+            }
+            return (StatusCode::BAD_GATEWAY, error.to_string()).into_response();
+        }
+    };
+    if !upstream.status.is_success() {
+        if upstream.status.is_server_error() && state.account_cache.is_confirmed_free(&headers) {
+            return account_response::local_stripe_response(origin.as_ref());
+        }
+        return buffered_to_response(upstream);
+    }
+    match account_response::membership_type_from_body(&upstream.body) {
+        Some(membership) => {
+            let spoof = state.account_cache.observe_membership(&headers, &membership);
+            if spoof && membership.eq_ignore_ascii_case("free") {
+                return account_response::local_stripe_response(origin.as_ref());
+            }
+            buffered_to_response(upstream)
+        }
+        None => buffered_to_response(upstream),
+    }
+}
+
+fn buffered_to_response(upstream: BufferedResponse) -> Response<Body> {
+    let mut response = Response::new(Body::from(upstream.body));
+    *response.status_mut() = upstream.status;
+    *response.headers_mut() = upstream.headers;
+    response
 }
 
 async fn forward_response(state: &AppState, request: Request<Body>) -> Response<Body> {
@@ -1258,7 +1338,7 @@ mod tests {
             .rev()
             .find(|record| record.kind == "client_request")
             .expect("client_request diagnostic record");
-        assert_eq!(record.request_source, "local_gateway");
+        assert_eq!(record.request_source, "byok");
         assert_eq!(record.client_protocol, "h2");
         assert_eq!(record.model_id.as_deref(), Some("ccswitch-mock"));
         assert_eq!(record.upstream_model.as_deref(), Some("mock-upstream"));

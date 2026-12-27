@@ -14,7 +14,7 @@ use super::run::RunReport;
 use super::server::LocalRun;
 use crate::database::Database;
 use crate::proxy::usage::calculator::CostCalculator;
-use crate::proxy::usage::logger::{RequestLog, UsageLogger};
+use crate::proxy::usage::logger::{CursorLogMeta, RequestLog, UsageLogger};
 use crate::proxy::usage::parser::TokenUsage;
 
 pub const CURSOR_APP_TYPE: &str = "cursor";
@@ -95,6 +95,15 @@ pub fn record_client_request(
         is_streaming: true,
         cost_multiplier: "1.0".to_string(),
         pricing_tier: None,
+        cursor_meta: Some(CursorLogMeta {
+            request_source: "byok".to_string(),
+            feature: "agent".to_string(),
+            window_type: "unknown".to_string(),
+            upstream_protocol: outcome.and_then(|o| o.upstream_protocol.clone()),
+            client_protocol: Some(run.client_protocol.clone()),
+            error_kind: report.error.as_ref().map(|error| error.kind.to_string()),
+            is_test: false,
+        }),
     };
     if let Err(error) = logger.log_request(&log) {
         log::warn!("[CursorGateway] 写入 Cursor 请求日志失败: {error}");

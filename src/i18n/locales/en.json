@@ -5513,6 +5513,19 @@
       "apply": "Confirm migration",
       "applied": "Migrated {{count}} providers",
       "rolledBack": "Rolled back {{count}} providers"
+    },
+    "account": {
+      "title": "Account state (local simulation)",
+      "label": "Local simulation",
+      "description": "Off by default. When enabled under Cursor takeover, it simulates an Ultra account locally and intercepts account/usage-query responses; it never writes to usage, billing or reports, and never changes official quota. Turning it off, switching to official, uninstalling or crash recovery restores state.vscdb from the journal.",
+      "stateEnabled": "Local simulation on",
+      "stateDisabled": "Local simulation off",
+      "injected": "Injected into state.vscdb",
+      "realAccount": "Real account detected, not overwritten",
+      "journalPending": "Pending account journal restore",
+      "forceRestore": "Force restore account state",
+      "restoreDone": "Account state restored",
+      "toggleFailed": "Failed to toggle local simulation: {{error}}"
     }
   },
   "cursor": {

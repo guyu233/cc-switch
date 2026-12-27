@@ -119,6 +119,8 @@ pub struct CursorGateway {
     db: Option<Database>,
     /// 测试/隔离场景下用明确的设置文件路径，绝不碰真实用户的 Cursor 设置。
     settings_override: Option<SettingsFiles>,
+    /// 测试/隔离场景下用明确的 Cursor `state.vscdb` 路径；未设置且处于隔离模式时拒绝解析真实用户目录。
+    state_db_override: Option<PathBuf>,
     runtime: Mutex<Option<Runtime>>,
 }
 
@@ -128,6 +130,7 @@ impl CursorGateway {
             data_dir,
             db: None,
             settings_override: None,
+            state_db_override: None,
             runtime: Mutex::new(None),
         }
     }
@@ -137,6 +140,7 @@ impl CursorGateway {
             data_dir,
             db: Some(db),
             settings_override: None,
+            state_db_override: None,
             runtime: Mutex::new(None),
         }
     }
@@ -147,8 +151,131 @@ impl CursorGateway {
             data_dir,
             db: None,
             settings_override: Some(settings),
+            state_db_override: None,
             runtime: Mutex::new(None),
         }
+    }
+
+    /// 隔离 Cursor 状态库路径（测试或隔离环境用），绝不触碰真实 `%APPDATA%\\Cursor`。
+    pub fn with_state_db(mut self, state_db: PathBuf) -> Self {
+        self.state_db_override = Some(state_db);
+        self
+    }
+
+    /// 账号状态注入目标：隔离模式下必须显式给出，未给出则返回错误而不是落到真实用户目录。
+    fn account_target(&self) -> Result<PathBuf, AppError> {
+        if let Some(path) = &self.state_db_override {
+            return Ok(path.clone());
+        }
+        if self.settings_override.is_some() {
+            return Err(AppError::Config(
+                "隔离模式下未指定 Cursor 状态库路径，拒绝解析真实用户目录".into(),
+            ));
+        }
+        super::account::state_db_path()
+    }
+
+    fn account_journal(&self) -> PathBuf {
+        super::account::journal_path(&self.data_dir)
+    }
+
+    /// 账号状态模拟的只读状态（开关 + 库里实际状态 + journal 冲突）。
+    pub fn account_status(&self) -> Result<super::account::AccountState, AppError> {
+        let enabled = super::account::is_enabled(&self.data_dir);
+        let mut state = if let Ok(target) = self.account_target() {
+            super::account::inspect_at(&target, &self.account_journal())?
+        } else if self.settings_override.is_some() {
+            // 隔离模式未指定状态库：不解析真实用户目录。
+            super::account::AccountState {
+                enabled,
+                db_path: String::new(),
+                db_exists: false,
+                injected: false,
+                local_token_present: false,
+                real_account_present: false,
+                journal_pending: self.account_journal().exists(),
+                journal_conflicts: Vec::new(),
+            }
+        } else {
+            super::account::inspect_at(
+                &super::account::state_db_path()?,
+                &self.account_journal(),
+            )?
+        };
+        state.enabled = enabled;
+        Ok(state)
+    }
+
+    /// 注入账号状态（仅在开关开启时由调用方触发）。返回值只记结果，不记 token。
+    fn inject_account_if_enabled(&self) -> Result<Option<super::account::InjectOutcome>, AppError> {
+        if !super::account::is_enabled(&self.data_dir) {
+            return Ok(None);
+        }
+        let target = self.account_target()?;
+        let outcome = super::account::inject_at(&target, &self.account_journal())?;
+        self.record_event(
+            "account_inject",
+            "ok",
+            Some(format!("outcome={}", outcome.as_str())),
+        );
+        Ok(Some(outcome))
+    }
+
+    fn restore_account(&self, force: bool) -> Result<super::account::RestoreReport, AppError> {
+        let journal = self.account_journal();
+        let report = if force {
+            super::account::restore_force_at(&journal)?
+        } else {
+            super::account::restore_at(&journal)?
+        };
+        Ok(report)
+    }
+
+    /// 独立开关：默认关闭；开启时一次性说明由前端确认，后端只持久化与执行注入；
+    /// 关闭时立即还原已注入的账号状态；接管运行中切换则立刻生效。
+    pub async fn set_account_simulation(
+        &self,
+        enabled: bool,
+    ) -> Result<super::account::AccountState, AppError> {
+        let previous = super::account::is_enabled(&self.data_dir);
+        super::account::set_enabled(&self.data_dir, enabled)?;
+        let running = {
+            let runtime = self.runtime.lock().await;
+            runtime
+                .as_ref()
+                .is_some_and(|active| active.proxy.is_running())
+        };
+        if running {
+            if enabled {
+                if let Err(error) = self.inject_account_if_enabled() {
+                    let _ = super::account::set_enabled(&self.data_dir, previous);
+                    return Err(error);
+                }
+            } else {
+                match self.restore_account(false) {
+                    Ok(report) if report.conflicts.is_empty() => {
+                        self.record_event("account_restore", "ok", Some("disabled".into()));
+                    }
+                    Ok(report) => {
+                        let _ = super::account::set_enabled(&self.data_dir, previous);
+                        let conflicts = report.conflicts.join(", ");
+                        return Err(AppError::Config(format!(
+                            "账号状态仍有冲突待处理：{conflicts}；请选择强制还原或手动处理后重试"
+                        )));
+                    }
+                    Err(error) => {
+                        let _ = super::account::set_enabled(&self.data_dir, previous);
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        self.account_status()
+    }
+
+    /// 强制还原账号状态（覆盖期间对注入键的外部修改），供关闭接管/卸载前调用。
+    pub fn force_restore_account(&self) -> Result<super::account::RestoreReport, AppError> {
+        self.restore_account(true)
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -350,7 +477,27 @@ impl CursorGateway {
             .as_ref()
             .map(|active| active.proxy.url.clone())
             .unwrap_or_default();
+        // Q11(B)：写入代理设置前做一次条件注入（真实登录态跳过，逐字节不碰）。
+        let account_injected = match self.inject_account_if_enabled() {
+            Ok(outcome) => outcome.is_some(),
+            Err(error) => {
+                if needs_start {
+                    if let Some(active) = runtime.take() {
+                        active.shutdown().await;
+                    }
+                }
+                self.record_event("account_inject", "error", Some(error.to_string()));
+                return Err(error);
+            }
+        };
         if let Err(error) = settings::apply(&settings_files, &proxy_url) {
+            if account_injected {
+                if let Err(restore_error) = self.restore_account(false) {
+                    log::warn!(
+                        "[CursorAccount] 设置写入失败后回滚账号状态失败: {restore_error}"
+                    );
+                }
+            }
             // 设置没能写入：只回收本次刚启动的运行时；已在运行的保持原样。
             if needs_start {
                 if let Some(active) = runtime.take() {
@@ -431,6 +578,33 @@ impl CursorGateway {
                 "仍有托管设置冲突待处理：{conflicts}。已保留本地服务；请在诊断面板确认后选择「强制恢复直连」或手动改回"
             )));
         }
+        // Q11(B)：关闭接管/切回官方必须还原 state.vscdb；冲突时与设置一样保留服务并报告。
+        match self.restore_account(force) {
+            Ok(account_report) if !account_report.conflicts.is_empty() => {
+                let conflicts = account_report.conflicts.join(", ");
+                self.record_event(
+                    "account_restore",
+                    "error",
+                    Some(format!("conflicts={conflicts}")),
+                );
+                return Err(AppError::Config(format!(
+                    "账号状态仍有冲突待处理：{conflicts}。已保留本地服务；请确认后选择强制恢复或手动改回"
+                )));
+            }
+            Ok(account_report) => {
+                if account_report.restored || account_report.note.is_none() {
+                    self.record_event(
+                        "account_restore",
+                        "ok",
+                        Some(format!("restored_keys={}", account_report.restored_keys.len())),
+                    );
+                }
+            }
+            Err(error) => {
+                self.record_event("account_restore", "error", Some(error.to_string()));
+                return Err(error);
+            }
+        }
         if let Some(active) = runtime.take() {
             active.shutdown().await;
         }
@@ -466,10 +640,68 @@ impl CursorGateway {
         if let Some(active) = runtime.take() {
             active.shutdown().await;
         }
+        // 退出时同样尽力还原账号状态（三路比较；冲突保留用户值并记录）。
+        match self.restore_account(false) {
+            Ok(report) if !report.conflicts.is_empty() => {
+                log::warn!(
+                    "[CursorAccount] 退出时账号状态有冲突，未覆盖用户修改: {:?}",
+                    report.conflicts
+                );
+                self.record_event(
+                    "account_restore",
+                    "error",
+                    Some(format!("conflicts={}", report.conflicts.join(","))),
+                );
+            }
+            Ok(report) if report.restored => {
+                self.record_event(
+                    "account_restore",
+                    "ok",
+                    Some(format!("restored_keys={}", report.restored_keys.len())),
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                log::warn!("[CursorAccount] 退出时还原账号状态失败: {error}");
+                self.record_event("account_restore", "error", Some(error.to_string()));
+            }
+        }
     }
 
-    /// 启动时检查遗留状态（只读）：有未完成的还原/冲突时记录一条诊断，不自动重启接管。
+    /// 启动时检查遗留状态：设置 journal 只读记录；账号注入残留按事务自动还原（崩溃恢复）。
     pub fn startup_check(&self) {
+        let account_journal = self.account_journal();
+        if account_journal.exists() {
+            match self.restore_account(false) {
+                Ok(report) if !report.conflicts.is_empty() => {
+                    self.record_event(
+                        "self_check",
+                        "error",
+                        Some(format!(
+                            "account_journal conflicts={}",
+                            report.conflicts.join(",")
+                        )),
+                    );
+                }
+                Ok(report) => {
+                    self.record_event(
+                        "self_check",
+                        "ok",
+                        Some(format!(
+                            "account_journal recovered keys={}",
+                            report.restored_keys.len()
+                        )),
+                    );
+                }
+                Err(error) => {
+                    self.record_event(
+                        "self_check",
+                        "error",
+                        Some(format!("account_journal restore_failed: {error}")),
+                    );
+                }
+            }
+        }
         let Ok(settings_files) = self.settings_files() else {
             return;
         };

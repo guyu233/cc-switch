@@ -4,6 +4,8 @@
 //! Agent 请求导向本机网关，再由网关把请求翻译成用户配置的供应商模型调用（四类上游协议）。
 //! 所有对客户端文件的写入都必须有 journal 与还原路径；目录快照不含 API Key。
 
+pub mod account;
+pub mod account_response;
 pub mod adapters;
 pub mod ca;
 pub mod catalog;

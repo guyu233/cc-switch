@@ -18,6 +18,7 @@ export const CURSOR_STATUS_KEY = ["cursorGatewayStatus"] as const;
 export const CURSOR_CATALOG_KEY = ["cursorCatalogView"] as const;
 export const CURSOR_DIAGNOSTICS_KEY = ["cursorGatewayDiagnostics"] as const;
 export const CURSOR_MIGRATION_KEY = ["cursorGatewayMigrationPreview"] as const;
+export const CURSOR_ACCOUNT_KEY = ["cursorGatewayAccountState"] as const;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -49,6 +50,51 @@ export function useCursorMigrationPreview(enabled = true) {
     queryKey: CURSOR_MIGRATION_KEY,
     queryFn: cursorGatewayApi.migrationPreview,
     enabled,
+  });
+}
+
+export function useCursorAccountState() {
+  return useQuery({
+    queryKey: CURSOR_ACCOUNT_KEY,
+    queryFn: cursorGatewayApi.accountStatus,
+  });
+}
+
+export function useSetCursorAccountSimulation() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidateCursor();
+  return useMutation({
+    mutationFn: cursorGatewayApi.setAccountSimulation,
+    onSuccess: (state) => {
+      queryClient.setQueryData(CURSOR_ACCOUNT_KEY, state);
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: CURSOR_ACCOUNT_KEY });
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        t("cursorGateway.account.toggleFailed", {
+          error: errorMessage(error),
+        }),
+      );
+    },
+  });
+}
+
+export function useForceRestoreCursorAccount() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidateCursor();
+  return useMutation({
+    mutationFn: cursorGatewayApi.forceRestoreAccount,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: CURSOR_ACCOUNT_KEY });
+      invalidate();
+      toast.success(t("cursorGateway.account.restoreDone"));
+    },
+    onError: (error: unknown) => {
+      toast.error(errorMessage(error));
+    },
   });
 }
 

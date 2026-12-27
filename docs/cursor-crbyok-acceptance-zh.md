@@ -60,3 +60,16 @@
 - 在 CC Switch 的 Cursor 页面里至少配置一家**可调用的第三方供应商与 API Key**（或提供一个仅用于验收的测试 Key），并说明其中一款可用于图片/推理强度等能力验证的模型；
 - 确认当前 Cursor 登录的是 **Free 账号**；
 - 确认允许我操作本机 Cursor（会改写/还原 `Cursor/User/settings.json` 的上述受管键并信任本地根证书）。
+
+## 5. 账号状态层对照（2026-12-27 补记）
+
+- **crbyok v2.0.7 存在、本仓库当前不存在**：`server/src/local_app/account.rs`（条件注入 `state.vscdb`）与 `server/src/cursor/services/account.rs`（响应层伪造 ultra/active）。本仓库 `src-tauri/src/cursor_gateway` 下 `stripe_profile`、`stripeMembership`、`state.vscdb`、`ItemTable`、`cursorAuth/`、`current_period_usage`、`usage_limit_status` 命中数均为 0。
+- **完整事实、能力边界与工程约束**见 [`cursor-account-state-injection-zh.md`](./cursor-account-state-injection-zh.md)。
+- **结论**：该能力是决策项 Q11，**已确认选项 B（完整实现）并纳入第一阶段施工**；须作为独立可回滚提交，满足专项文档第 8 节八项工程约束与第 9 节验收清单。
+
+| 主题 | crbyok 源码证据 | 本实现证据 | 判定 |
+| --- | --- | --- | --- |
+| 账号状态本地写入 | `server/src/local_app/account.rs`：`state.vscdb` 的 7 个 `cursorAuth/*` 键；仅在 accessToken 缺失、空白或等于虚拟 token 时注入 | 无对应模块 | 待实现（Q11 选 B，纳入施工） |
+| 虚拟 token | 确定性假 JWT，三段式，第三段为字面量 `cursor-local-user`，无签名，exp 2099 年 | 无 | 待实现（Q11 选 B） |
+| 响应层 Ultra 伪装 | `server/src/cursor/services/account.rs` + `entitlement.rs`：仅对真实 Free 账号，按 token 哈希缓存 5 分钟，pro/ultra/business 透传 | 无拦截账号/用量/Stripe 接口的逻辑 | 待实现（Q11 选 B） |
+| 关闭接管还原 | 上游不还原 `state.vscdb`（`stop_proxy` 只还原 settings 与中继文件） | 不适用 | 上游缺口，不可照搬 |

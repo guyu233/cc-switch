@@ -168,6 +168,28 @@ function mockBackend(options: BackendOptions = {}) {
       switch (command) {
         case "cursor_gateway_status":
           return currentStatus;
+        case "cursor_gateway_account_status":
+          return {
+            enabled: false,
+            dbPath: "",
+            dbExists: false,
+            injected: false,
+            localTokenPresent: false,
+            realAccountPresent: false,
+            journalPending: false,
+            journalConflicts: [],
+          };
+        case "cursor_gateway_set_account_simulation":
+          return {
+            enabled: Boolean((args as { enabled?: boolean })?.enabled),
+            dbPath: "",
+            dbExists: false,
+            injected: false,
+            localTokenPresent: false,
+            realAccountPresent: false,
+            journalPending: false,
+            journalConflicts: [],
+          };
         case "cursor_catalog_view":
           return currentCatalog;
         case "cursor_gateway_diagnostics":

@@ -61,7 +61,7 @@ pub struct DiagnosticRecord {
     /// 客户端 ↔ 本地网关实际观察到的协议；不可观测时为 `unknown`。
     #[serde(default = "default_unknown")]
     pub client_protocol: String,
-    /// `local_gateway` | `upstream_passthrough` | `self_check`
+    /// `byok` | `cursor_official` | `byok_test` | `self_check`
     #[serde(default = "default_unknown")]
     pub request_source: String,
     /// `ok` | `error` | `cancelled` | `skipped` | `unknown`

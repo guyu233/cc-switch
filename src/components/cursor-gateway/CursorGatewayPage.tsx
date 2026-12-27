@@ -51,6 +51,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import {
   useClearCursorDiagnostics,
+  useCursorAccountState,
   useCursorCatalogView,
   useCursorExportReport,
   useCursorGatewayDiagnostics,
@@ -64,9 +65,11 @@ import {
   useDiscoverCursorModels,
   useExportGatewayCa,
   useForceDisableCursorGateway,
+  useForceRestoreCursorAccount,
   useInstallGatewayCa,
   useRemoveGatewayCa,
   useSaveCursorProvider,
+  useSetCursorAccountSimulation,
   useSetCursorGatewayEnabled,
   useSetCursorModelEnabled,
   useSetCursorProviderEnabled,
@@ -379,7 +382,7 @@ export function CursorGatewayPage() {
             }
           />
         )}
-        {(catalog?.migrationNeeded || catalog?.legacyHttp2Managed) && (
+        {catalog?.migrationNeeded && (
           <Banner
             tone="warn"
             text={t("cursorGateway.banners.migrationNeeded")}
@@ -395,12 +398,13 @@ export function CursorGatewayPage() {
           />
         )}
 
+        <AccountSimulationCard />
+
         {view === "direct" ? (
           <DirectView
             status={status}
             busy={busy}
             onRestore={() => setEnabled.mutate(false)}
-            onForceRestore={() => forceDisable.mutate()}
             onOpenDiagnostics={() => setDiagnosticsOpen(true)}
           />
         ) : (
@@ -697,23 +701,90 @@ function SelfCheckButton() {
   );
 }
 
+/**
+ * 账号状态层（Q11 B）：默认关闭，界面明确标注「本地模拟」。
+ * 只模拟 Cursor 客户端的本地账号状态与账号/用量查询响应，
+ * 不写入用量页/账单页，也不改写官方额度。
+ */
+function AccountSimulationCard() {
+  const { t } = useTranslation();
+  const accountQuery = useCursorAccountState();
+  const setSimulation = useSetCursorAccountSimulation();
+  const forceRestore = useForceRestoreCursorAccount();
+  const state = accountQuery.data;
+  if (!state) return null;
+  return (
+    <section
+      className={CARD_CLASS}
+      aria-label={t("cursorGateway.account.title")}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-medium text-fg-1">
+              {t("cursorGateway.account.title")}
+            </h2>
+            <Badge
+              variant="outline"
+              className="h-6 px-2 text-badge font-medium"
+            >
+              {t("cursorGateway.account.label")}
+            </Badge>
+          </div>
+          <p className="text-xs text-fg-3">
+            {t("cursorGateway.account.description")}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          {state.journalPending && (
+            <Button
+              variant="outline"
+              size="compact"
+              disabled={forceRestore.isPending}
+              onClick={() => forceRestore.mutate()}
+            >
+              {t("cursorGateway.account.forceRestore")}
+            </Button>
+          )}
+          <Switch
+            checked={state.enabled}
+            disabled={setSimulation.isPending || accountQuery.isFetching}
+            aria-label={t("cursorGateway.account.title")}
+            onCheckedChange={(checked) => setSimulation.mutate(checked)}
+          />
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-fg-3">
+        <span>
+          {state.enabled
+            ? t("cursorGateway.account.stateEnabled")
+            : t("cursorGateway.account.stateDisabled")}
+        </span>
+        {state.injected && <span>{t("cursorGateway.account.injected")}</span>}
+        {state.realAccountPresent && (
+          <span>{t("cursorGateway.account.realAccount")}</span>
+        )}
+        {state.journalPending && (
+          <span>{t("cursorGateway.account.journalPending")}</span>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function DirectView({
   status,
   busy,
   onRestore,
-  onForceRestore,
   onOpenDiagnostics,
 }: {
   status?: CursorGatewayStatus;
   busy: boolean;
   onRestore: () => void;
-  onForceRestore: () => void;
   onOpenDiagnostics: () => void;
 }) {
   const { t } = useTranslation();
   const applied = status?.settings === "applied";
-  const conflict =
-    status?.settings === "conflict" || status?.settings === "pending_restore";
   return (
     <div className="space-y-3">
       <section className={CARD_CLASS}>
@@ -766,34 +837,6 @@ function DirectView({
             })}
           />
         </dl>
-
-        {conflict && (
-          <div className="mt-4 rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-sm text-warning-text">
-            <p>
-              {t("cursorGateway.banners.pendingRestore", {
-                keys: (status?.conflicts ?? []).join(", ") || "—",
-              })}
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Button
-                variant="neutral"
-                size="compact"
-                disabled={busy}
-                onClick={onRestore}
-              >
-                {t("cursorGateway.actions.retryRestore")}
-              </Button>
-              <Button
-                variant="outline"
-                size="compact"
-                disabled={busy}
-                onClick={onForceRestore}
-              >
-                {t("cursorGateway.actions.forceRestore")}
-              </Button>
-            </div>
-          </div>
-        )}
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="quiet" size="compact" onClick={onOpenDiagnostics}>
