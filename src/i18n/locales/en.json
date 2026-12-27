@@ -5271,8 +5271,8 @@
   },
   "cursorGateway": {
     "beta": "Local gateway",
-    "intro": "Take over Cursor traffic through a local MITM proxy: publish your own provider models into Cursor's model list and run inference with your own API keys; login, usage, marketplace and other traffic pass through untouched.",
-    "footnote": "While takeover is on, CC Switch manages only five Cursor settings.json keys: http.proxy, http.proxyKerberosServicePrincipal, http.proxySupport, http.experimental.systemCertificatesV2, cursorAgentHost.remoteInferenceRoute. http.noProxy is never touched and HTTP/2 stays enabled by default. Restoring compares original / last-written / current values, preserves user edits and reports conflicts. Restart Cursor after enabling or restoring.",
+    "intro": "Routes Cursor requests through a local proxy (MITM): publishes your own provider models into Cursor's model list and runs inference with your API key; login, usage, marketplace and other requests are passed through to Cursor official.",
+    "footnote": "While local proxy is enabled, CC Switch only manages five Cursor settings.json keys: http.proxy, http.proxyKerberosServicePrincipal, http.proxySupport, http.experimental.systemCertificatesV2, cursorAgentHost.remoteInferenceRoute (leaves http.noProxy untouched and keeps HTTP/2 by default). Disabling restores with a three-way comparison and reports conflicts for external edits. Restart Cursor after enabling or disabling.",
     "platformNote": "macOS / Linux first-release status: compatible by default, pending user feedback verification (no on-device acceptance record yet).",
     "mode": {
       "switcherAria": "Direct / takeover views",
@@ -5286,11 +5286,11 @@
       "not_installed": "Cursor not installed",
       "installed": "Installed · not configured yet",
       "config_only": "Config file only",
-      "providers_configured": "Providers configured · takeover off",
-      "takeover_enabled": "Takeover enabled",
+      "providers_configured": "Providers configured · local proxy off",
+      "takeover_enabled": "Local proxy enabled",
       "runtime_error": "Runtime error: settings still managed but local service is not running",
-      "pending_restore": "Pending restore: conflicts or unfinished restore",
-      "restored": "Restored to direct"
+      "pending_restore": "Pending: conflicts or unfinished restore",
+      "restored": "Local proxy off"
     },
     "networkPreference": {
       "http2_default": "HTTP/2 (default)",
@@ -5298,20 +5298,20 @@
       "unknown": "Unknown"
     },
     "banners": {
-      "notInstalled": "Cursor installation was not detected. You can configure providers and models now and enable takeover after installing it.",
-      "runtimeError": "Cursor settings still point to the local gateway but the local service is not running, so Cursor cannot connect. Restore direct mode before enabling again.",
+      "notInstalled": "Cursor is not installed; you can configure providers and models and enable local proxy after installing.",
+      "runtimeError": "Cursor settings still point to the local proxy, but the service is not running. Disable local proxy and re-enable it.",
       "pendingRestore": "Managed settings conflict pending: {{keys}}. These keys were modified outside CC Switch; your values were kept and the local service is still running.",
-      "migrationNeeded": "Legacy prototype data found. Preview and confirm the migration first (takeover will not be enabled automatically)."
+      "migrationNeeded": "Legacy prototype data found; preview and confirm migration first (local proxy will not be enabled automatically)."
     },
     "actions": {
       "checkStatus": "Check status",
       "diagnostics": "Diagnostics",
-      "restoreDirect": "Restore direct",
-      "retryRestore": "Retry restore",
-      "forceRestore": "Force restore direct",
+      "restoreDirect": "Disable local proxy",
+      "retryRestore": "Retry disable",
+      "forceRestore": "Force disable local proxy",
       "addProvider": "Add provider",
       "previewSelected": "Preview selected ({{count}})",
-      "enableTakeover": "Enable takeover…",
+      "enableTakeover": "Enable local proxy…",
       "editConnection": "Edit connection",
       "refreshCandidates": "Refresh candidates",
       "manualAdd": "Add manually",
@@ -5333,7 +5333,7 @@
       "proxyStopped": "Not running",
       "models": "Published models",
       "modelCount": "{{count}} models",
-      "lastRestoredAt": "Last restored to direct: {{time}}"
+      "lastRestoredAt": "Local proxy last disabled: {{time}}"
     },
     "providers": {
       "title": "Providers",
@@ -5434,17 +5434,17 @@
     },
     "preview": {
       "title": "Preview selected",
-      "description": "Below is the model catalog and exclusion reasons that will be published to Cursor after enabling takeover. Nothing is written until you confirm.",
+      "description": "The model catalog and exclusions to publish to Cursor when local proxy is enabled. No client settings are written before confirmation.",
       "noModels": "No selected, effective models. Select or add models first.",
       "willPublish": "Will publish",
       "excludedTitle": "Excluded entries",
       "aliasConflictTitle": "Cross-provider duplicate aliases (disambiguated by source, never guessed):",
-      "restartNote": "Restart Cursor after enabling or restoring to load the new proxy settings.",
+      "restartNote": "Restart Cursor after enabling or disabling to load the new proxy settings.",
       "http2Note": "HTTP/2 stays enabled by default and your network preference is untouched; see diagnostics for the actual protocol.",
       "usageNote": "Real requests are logged by stable model ID and provider source; test requests go to diagnostics only.",
       "revision": "Catalog revision {{revision}}",
       "count": "{{count}} selected models",
-      "confirmEnable": "Enable takeover"
+      "confirmEnable": "Enable local proxy"
     },
     "diagnostics": {
       "title": "Cursor diagnostics",
@@ -5455,7 +5455,7 @@
       "settingsState": "Managed settings",
       "proxy": "Local proxy",
       "settingsPath": "Cursor settings file",
-      "lastRestoredAt": "Last restored to direct",
+      "lastRestoredAt": "Local proxy last disabled",
       "protocolHint": "Network preference is only the user setting; client protocol comes from the proxy connection, upstream protocol is only the provider test result. Upstream HTTP/2 is not evidence of client HTTP/2; unobservable values show unknown.",
       "caTitle": "Local root CA",
       "recordsTitle": "Diagnostic records",
@@ -5481,15 +5481,15 @@
       "exportFailed": "Failed to export certificate: {{error}}"
     },
     "takeover": {
-      "title": "Takeover",
+      "title": "Local proxy",
       "description": "Start the local proxy and route Cursor through it; only *.cursor.sh is decrypted, everything else is tunnelled.",
-      "switchAria": "Toggle Cursor takeover",
-      "needsCa": "Install and trust the local root CA first — takeover needs it to decrypt Cursor's HTTPS traffic.",
-      "enabled": "Cursor takeover enabled",
-      "disabled": "Restored to direct; takeover disabled",
-      "enableFailed": "Failed to enable takeover: {{error}}",
-      "disableFailed": "Failed to restore direct mode: {{error}}",
-      "forceDisabled": "Force-restored to direct mode",
+      "switchAria": "Enable Cursor local proxy",
+      "needsCa": "Install and trust the local root CA first — the local proxy needs it to decrypt Cursor HTTPS requests.",
+      "enabled": "Cursor local proxy enabled",
+      "disabled": "Local proxy disabled",
+      "enableFailed": "Failed to enable local proxy: {{error}}",
+      "disableFailed": "Failed to disable local proxy: {{error}}",
+      "forceDisabled": "Local proxy force-disabled",
       "restartHint": "Restart Cursor to apply.",
       "noProvider": "No available models yet."
     },
@@ -5506,13 +5506,13 @@
     "migration": {
       "open": "Preview migration",
       "title": "Migrate legacy prototype data",
-      "description": "Read-only scan → diff preview → you confirm → write versioned structure and verify. A rollback point is written first. Migration never enables takeover.",
+      "description": "Read-only scan → diff preview → write versioned structure after confirmation and verify; a rollback point is written before migration. Migration never enables local proxy automatically.",
       "scanning": "Scanning…",
       "notNeeded": "Nothing to migrate.",
       "selected": "Selected by default",
       "unselected": "Kept but unselected",
       "orphans": "Providers in the legacy registry that are not in the database (reported only): {{list}}",
-      "takeoverNote": "Takeover is not enabled automatically and Cursor network preferences are not touched.",
+      "takeoverNote": "Importing will not enable local proxy or change Cursor network preferences.",
       "currentProvider": "Legacy current provider: {{id}}",
       "rollback": "Roll back migration",
       "apply": "Confirm migration",
@@ -5522,7 +5522,7 @@
     "account": {
       "title": "Account state (local simulation)",
       "label": "Local simulation",
-      "description": "Off by default. When enabled under Cursor takeover, it simulates an Ultra account locally and intercepts account/usage-query responses; it never writes to usage, billing or reports, and never changes official quota. Turning it off, switching to official, uninstalling or crash recovery restores state.vscdb from the journal.",
+      "description": "Disabled by default. When enabled, locally simulates Ultra status and intercepts account/usage responses inside the Cursor local proxy connection; never written to usage, billing or reports, and official quota is not changed. Restores state.vscdb from the journal on disable, official switch, uninstall or crash recovery.",
       "stateEnabled": "Local simulation on",
       "stateDisabled": "Local simulation off",
       "injected": "Injected into state.vscdb",
@@ -5551,8 +5551,8 @@
       "autoUpdate": "Keep auto-update (local routing does not disable it)"
     },
     "gateway": {
-      "title": "Local gateway takeover",
-      "conflicts": "Pending restore keys: {{keys}}"
+      "title": "Local proxy",
+      "conflicts": "Pending settings: {{keys}}"
     }
   },
   "cursor": {

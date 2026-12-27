@@ -5282,10 +5282,10 @@
       "installed": "已安裝 · 尚未設定",
       "config_only": "僅有設定檔",
       "providers_configured": "已設定供應商 · 未啟用接管",
-      "takeover_enabled": "接管已啟用",
+      "takeover_enabled": "本機代理已啟用",
       "runtime_error": "執行異常：設定仍託管但本地服務未執行",
       "pending_restore": "待還原：有衝突或未完成的還原",
-      "restored": "已還原直連"
+      "restored": "本機代理未啟用"
     },
     "networkPreference": {
       "http2_default": "HTTP/2（預設）",
@@ -5301,12 +5301,12 @@
     "actions": {
       "checkStatus": "檢查狀態",
       "diagnostics": "診斷",
-      "restoreDirect": "還原直連",
+      "restoreDirect": "停用本機代理",
       "retryRestore": "重試還原",
-      "forceRestore": "強制還原直連",
+      "forceRestore": "強制停用本機代理",
       "addProvider": "新增供應商",
       "previewSelected": "預覽已選 {{count}}",
-      "enableTakeover": "啟用接管…",
+      "enableTakeover": "停用本機代理",
       "editConnection": "編輯連線",
       "refreshCandidates": "重新整理候選",
       "manualAdd": "手動新增",
@@ -5513,6 +5513,9 @@
       "apply": "確認遷移",
       "applied": "已遷移 {{count}} 家供應商",
       "rolledBack": "已回滾 {{count}} 家供應商"
+    },
+    "gateway": {
+      "title": "本機代理"
     }
   },
   "cursor": {

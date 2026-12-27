@@ -5282,10 +5282,10 @@
       "installed": "Installiert · noch nicht konfiguriert",
       "config_only": "Nur Konfigurationsdatei",
       "providers_configured": "Anbieter konfiguriert · Übernahme aus",
-      "takeover_enabled": "Übernahme aktiv",
+      "takeover_enabled": "Lokaler Proxy aktiviert",
       "runtime_error": "Laufzeitfehler: Einstellungen verwaltet, lokaler Dienst läuft nicht",
       "pending_restore": "Wiederherstellung ausstehend: Konflikte oder unvollständige Wiederherstellung",
-      "restored": "Auf direkt zurückgesetzt"
+      "restored": "Lokaler Proxy aus"
     },
     "networkPreference": {
       "http2_default": "HTTP/2 (Standard)",
@@ -5301,12 +5301,12 @@
     "actions": {
       "checkStatus": "Status prüfen",
       "diagnostics": "Diagnose",
-      "restoreDirect": "Auf direkt zurücksetzen",
+      "restoreDirect": "Lokalen Proxy deaktivieren",
       "retryRestore": "Wiederherstellung erneut versuchen",
-      "forceRestore": "Direkt erzwungen wiederherstellen",
+      "forceRestore": "Lokalen Proxy zwangsweise deaktivieren",
       "addProvider": "Anbieter hinzufügen",
       "previewSelected": "Auswahl prüfen ({{count}})",
-      "enableTakeover": "Übernahme aktivieren…",
+      "enableTakeover": "Lokalen Proxy deaktivieren",
       "editConnection": "Verbindung bearbeiten",
       "refreshCandidates": "Kandidaten aktualisieren",
       "manualAdd": "Manuell hinzufügen",
@@ -5513,6 +5513,9 @@
       "apply": "Migration bestätigen",
       "applied": "{{count}} Anbieter migriert",
       "rolledBack": "{{count}} Anbieter zurückgerollt"
+    },
+    "gateway": {
+      "title": "Lokaler Proxy"
     }
   },
   "cursor": {

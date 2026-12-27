@@ -5282,10 +5282,10 @@
       "installed": "설치됨 · 아직 미설정",
       "config_only": "설정 파일만 있음",
       "providers_configured": "공급자 설정됨 · 테이크오버 꺼짐",
-      "takeover_enabled": "테이크오버 켜짐",
+      "takeover_enabled": "로컬 프록시 사용 중",
       "runtime_error": "실행 오류: 설정은 관리 중인데 로컬 서비스가 중지됨",
       "pending_restore": "복원 대기: 충돌 또는 미완료 복원",
-      "restored": "직결로 복원됨"
+      "restored": "로컬 프록시 꺼짐"
     },
     "networkPreference": {
       "http2_default": "HTTP/2(기본)",
@@ -5301,12 +5301,12 @@
     "actions": {
       "checkStatus": "상태 확인",
       "diagnostics": "진단",
-      "restoreDirect": "직결로 복원",
+      "restoreDirect": "로컬 프록시 끄기",
       "retryRestore": "복원 재시도",
-      "forceRestore": "강제 직결 복원",
+      "forceRestore": "로컬 프록시 강제 끄기",
       "addProvider": "공급자 추가",
       "previewSelected": "선택 미리보기({{count}})",
-      "enableTakeover": "테이크오버 활성화…",
+      "enableTakeover": "로컬 프록시 끄기",
       "editConnection": "연결 편집",
       "refreshCandidates": "후보 새로고침",
       "manualAdd": "수동 추가",
@@ -5513,6 +5513,9 @@
       "apply": "마이그레이션 확인",
       "applied": "공급자 {{count}}개 마이그레이션 완료",
       "rolledBack": "공급자 {{count}}개 롤백 완료"
+    },
+    "gateway": {
+      "title": "로컬 프록시"
     }
   },
   "cursor": {

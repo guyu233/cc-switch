@@ -5271,8 +5271,8 @@
   },
   "cursorGateway": {
     "beta": "本地网关",
-    "intro": "通过本地代理（MITM）接管 Cursor 的请求：把你自己供应商的模型发布到 Cursor 的模型列表里，用你自己的 API Key 跑推理；登录、用量、市场等其余请求原样透传给官方。",
-    "footnote": "开启接管时 CC Switch 只托管 Cursor settings.json 的 5 个键：http.proxy、http.proxyKerberosServicePrincipal、http.proxySupport、http.experimental.systemCertificatesV2、cursorAgentHost.remoteInferenceRoute（不碰 http.noProxy，默认也不改 HTTP/2）。关闭或退出时按三路比较还原，用户外部修改过的值会保留并报告冲突。开启或关闭后请重启 Cursor 生效。",
+    "intro": "通过本地代理（MITM）处理 Cursor 的请求：把你自己供应商的模型发布到 Cursor 的模型列表里，用你自己的 API Key 跑推理；登录、用量、市场等其余请求原样透传给官方。",
+    "footnote": "开启本地代理时 CC Switch 只托管 Cursor settings.json 的 5 个键：http.proxy、http.proxyKerberosServicePrincipal、http.proxySupport、http.experimental.systemCertificatesV2、cursorAgentHost.remoteInferenceRoute（不碰 http.noProxy，默认也不改 HTTP/2）。关闭或退出时按三路比较还原，用户外部修改过的值会保留并报告冲突。开启或关闭后请重启 Cursor 生效。",
     "platformNote": "macOS / Linux 首发状态：默认兼容，待用户反馈验证（尚未完成真机验收记录）。",
     "mode": {
       "switcherAria": "直连 / 接管视图",
@@ -5286,11 +5286,11 @@
       "not_installed": "未安装 Cursor",
       "installed": "已安装 · 尚未配置",
       "config_only": "仅有配置文件",
-      "providers_configured": "已配置供应商 · 未启用接管",
-      "takeover_enabled": "接管已启用",
+      "providers_configured": "已配置供应商 · 本地代理未启用",
+      "takeover_enabled": "本地代理已启用",
       "runtime_error": "运行异常：设置仍托管但本地服务未运行",
-      "pending_restore": "待恢复：有冲突或未完成的还原",
-      "restored": "已恢复直连"
+      "pending_restore": "待处理：有冲突或未完成的还原",
+      "restored": "本地代理未启用"
     },
     "networkPreference": {
       "http2_default": "HTTP/2（默认）",
@@ -5298,20 +5298,20 @@
       "unknown": "未知"
     },
     "banners": {
-      "notInstalled": "没有检测到 Cursor 安装；可以先配置供应商和模型，装好后再启用接管。",
-      "runtimeError": "Cursor 设置仍指向本地网关，但本地服务没有在运行，Cursor 现在连不上。请恢复直连后再重新启用。",
+      "notInstalled": "没有检测到 Cursor 安装；可以先配置供应商和模型，装好后再启用本地代理。",
+      "runtimeError": "Cursor 设置仍指向本地代理，但本地代理服务没有在运行，Cursor 现在连不上。请停用本地代理后再重新启用。",
       "pendingRestore": "有托管设置冲突待处理：{{keys}}。这些键被外部修改过，我们保留了你的值，本地服务暂未停止。",
-      "migrationNeeded": "检测到旧原型数据，需要先预览并确认迁移（不会自动启用接管）。"
+      "migrationNeeded": "检测到旧原型数据，需要先预览并确认迁移（不会自动启用本地代理）。"
     },
     "actions": {
       "checkStatus": "检查状态",
       "diagnostics": "诊断",
-      "restoreDirect": "恢复直连",
-      "retryRestore": "重试恢复",
-      "forceRestore": "强制恢复直连",
+      "restoreDirect": "停用本地代理",
+      "retryRestore": "重试停用",
+      "forceRestore": "强制停用本地代理",
       "addProvider": "添加供应商",
       "previewSelected": "预览已选 {{count}}",
-      "enableTakeover": "启用接管…",
+      "enableTakeover": "启用本地代理…",
       "editConnection": "编辑连接",
       "refreshCandidates": "刷新候选",
       "manualAdd": "手动添加",
@@ -5333,7 +5333,7 @@
       "proxyStopped": "未运行",
       "models": "已发布模型",
       "modelCount": "{{count}} 个模型",
-      "lastRestoredAt": "最近恢复直连：{{time}}"
+      "lastRestoredAt": "最近停用本地代理：{{time}}"
     },
     "providers": {
       "title": "供应商",
@@ -5434,17 +5434,17 @@
     },
     "preview": {
       "title": "预览已选",
-      "description": "下面是启用接管后将向 Cursor 发布的模型目录与排除原因。确认前不会写任何客户端设置。",
+      "description": "下面是启用本地代理后将向 Cursor 发布的模型目录与排除原因。确认前不会写任何客户端设置。",
       "noModels": "没有已选且生效的模型；请先勾选或添加模型。",
       "willPublish": "将发布",
       "excludedTitle": "被排除的项",
       "aliasConflictTitle": "跨供应商同名模型（已按来源消歧，不猜归属）：",
-      "restartNote": "启用或恢复后需要重启 Cursor 才会加载新的代理设置。",
+      "restartNote": "启用或停用后需要重启 Cursor 才会加载新的代理设置。",
       "http2Note": "默认保留 HTTP/2，不修改你的网络兼容偏好；实际协议以诊断记录为准。",
       "usageNote": "真实请求按稳定模型 ID 与供应商来源写入统一调用记录；测试请求只进诊断。",
       "revision": "目录修订 {{revision}}",
       "count": "共 {{count}} 个已选模型",
-      "confirmEnable": "启用接管"
+      "confirmEnable": "启用本地代理"
     },
     "diagnostics": {
       "title": "Cursor 诊断",
@@ -5455,7 +5455,7 @@
       "settingsState": "托管设置",
       "proxy": "本地代理",
       "settingsPath": "Cursor 设置文件",
-      "lastRestoredAt": "上次恢复直连",
+      "lastRestoredAt": "上次停用本地代理",
       "protocolHint": "网络偏好只是用户设置；客户端实际协议来自代理连接观察，上游协议只是供应商测试结果——上游 HTTP/2 不能当作客户端 HTTP/2 的证据，不可观测时显示 unknown。",
       "caTitle": "本地根证书",
       "recordsTitle": "诊断记录",
@@ -5481,15 +5481,15 @@
       "exportFailed": "导出证书失败：{{error}}"
     },
     "takeover": {
-      "title": "接管",
+      "title": "本地代理",
       "description": "启动本地代理并让 Cursor 走代理；只解密 *.cursor.sh 的流量，其余请求直接透传。",
-      "switchAria": "开启 Cursor 接管",
-      "needsCa": "请先安装并信任本地根证书——接管需要它来解密 Cursor 的 HTTPS 请求。",
-      "enabled": "已启用 Cursor 接管",
-      "disabled": "已恢复直连，接管已关闭",
-      "enableFailed": "启用接管失败：{{error}}",
-      "disableFailed": "恢复直连失败：{{error}}",
-      "forceDisabled": "已强制恢复直连",
+      "switchAria": "开启 Cursor 本地代理",
+      "needsCa": "请先安装并信任本地根证书——本地代理需要它来解密 Cursor 的 HTTPS 请求。",
+      "enabled": "已启用 Cursor 本地代理",
+      "disabled": "本地代理已停用",
+      "enableFailed": "启用本地代理失败：{{error}}",
+      "disableFailed": "停用本地代理失败：{{error}}",
+      "forceDisabled": "已强制停用本地代理",
       "restartHint": "重启 Cursor 后生效。",
       "noProvider": "还没有可用的模型。"
     },
@@ -5506,13 +5506,13 @@
     "migration": {
       "open": "预览迁移",
       "title": "迁移旧原型数据",
-      "description": "只读扫描 → 差异预览 → 你确认后写入版本化结构并校验；迁移前会写回滚点，失败可恢复。迁移绝不会自动启用接管。",
+      "description": "只读扫描 → 差异预览 → 你确认后写入版本化结构并校验；迁移前会写回滚点，失败可恢复。迁移绝不会自动启用本地代理。",
       "scanning": "正在扫描…",
       "notNeeded": "没有需要迁移的旧数据。",
       "selected": "默认勾选",
       "unselected": "保留但不勾选",
       "orphans": "旧原型独立注册表里有数据库中没有的供应商（只报告不导入）：{{list}}",
-      "takeoverNote": "导入后不会自动启用接管，也不会改动 Cursor 的网络偏好。",
+      "takeoverNote": "导入后不会自动启用本地代理，也不会改动 Cursor 的网络偏好。",
       "currentProvider": "旧当前供应商：{{id}}",
       "rollback": "回滚迁移",
       "apply": "确认迁移",
@@ -5522,7 +5522,7 @@
     "account": {
       "title": "账号状态（本地模拟）",
       "label": "本地模拟",
-      "description": "默认关闭。开启后在 Cursor 接管连接里本地模拟 Ultra 状态并拦截账号/用量查询响应；不写入用量页、账单页或对外报表，也不改写官方额度。关闭、切回官方、卸载或崩溃恢复时按 journal 还原 state.vscdb。",
+      "description": "默认关闭。开启后在 Cursor 本地代理连接里本地模拟 Ultra 状态并拦截账号/用量查询响应；不写入用量页、账单页或对外报表，也不改写官方额度。关闭、切回官方、卸载或崩溃恢复时按 journal 还原 state.vscdb。",
       "stateEnabled": "本地模拟已开启",
       "stateDisabled": "本地模拟已关闭",
       "injected": "已注入 state.vscdb",
@@ -5551,8 +5551,8 @@
       "autoUpdate": "保留自动更新（本地路由不关闭）"
     },
     "gateway": {
-      "title": "本地网关接管",
-      "conflicts": "待恢复设置：{{keys}}"
+      "title": "本地代理",
+      "conflicts": "待处理设置：{{keys}}"
     }
   },
   "cursor": {

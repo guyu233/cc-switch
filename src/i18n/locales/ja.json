@@ -5282,10 +5282,10 @@
       "installed": "インストール済み・未設定",
       "config_only": "設定ファイルのみ",
       "providers_configured": "プロバイダー設定済み・テイクオーバー無効",
-      "takeover_enabled": "テイクオーバー有効",
+      "takeover_enabled": "ローカルプロキシ有効",
       "runtime_error": "実行エラー：設定は管理中のままローカルサービスが停止",
       "pending_restore": "復元待ち：競合または未完了の復元",
-      "restored": "直接接続に復元済み"
+      "restored": "ローカルプロキシ停止中"
     },
     "networkPreference": {
       "http2_default": "HTTP/2（既定）",
@@ -5301,12 +5301,12 @@
     "actions": {
       "checkStatus": "状態を確認",
       "diagnostics": "診断",
-      "restoreDirect": "直接接続に復元",
+      "restoreDirect": "ローカルプロキシを停止",
       "retryRestore": "復元を再試行",
-      "forceRestore": "強制的に直接接続へ復元",
+      "forceRestore": "ローカルプロキシを強制停止",
       "addProvider": "プロバイダーを追加",
       "previewSelected": "選択をプレビュー（{{count}}）",
-      "enableTakeover": "テイクオーバーを有効化…",
+      "enableTakeover": "ローカルプロキシを停止",
       "editConnection": "接続を編集",
       "refreshCandidates": "候補を更新",
       "manualAdd": "手動で追加",
@@ -5513,6 +5513,9 @@
       "apply": "移行を確認",
       "applied": "{{count}} 社のプロバイダーを移行しました",
       "rolledBack": "{{count}} 社のプロバイダーをロールバックしました"
+    },
+    "gateway": {
+      "title": "ローカルプロキシ"
     }
   },
   "cursor": {

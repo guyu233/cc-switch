@@ -5282,10 +5282,10 @@
       "installed": "Kurulu · henüz yapılandırılmadı",
       "config_only": "Yalnızca yapılandırma dosyası var",
       "providers_configured": "Sağlayıcılar yapılandırıldı · devralma kapalı",
-      "takeover_enabled": "Devralma etkin",
+      "takeover_enabled": "Yerel proxy açık",
       "runtime_error": "Çalışma hatası: ayarlar yönetiliyor ama yerel hizmet çalışmıyor",
       "pending_restore": "Geri yükleme bekliyor: çakışma veya tamamlanmamış geri yükleme",
-      "restored": "Doğrudana geri yüklendi"
+      "restored": "Yerel proxy kapalı"
     },
     "networkPreference": {
       "http2_default": "HTTP/2 (varsayılan)",
@@ -5301,12 +5301,12 @@
     "actions": {
       "checkStatus": "Durumu kontrol et",
       "diagnostics": "Tanılama",
-      "restoreDirect": "Doğrudana dön",
+      "restoreDirect": "Yerel proxy'yi kapat",
       "retryRestore": "Geri yüklemeyi yeniden dene",
-      "forceRestore": "Zorla doğrudana dön",
+      "forceRestore": "Yerel proxy'yi zorla kapat",
       "addProvider": "Sağlayıcı ekle",
       "previewSelected": "Seçilenleri önizle ({{count}})",
-      "enableTakeover": "Devralmayı etkinleştir…",
+      "enableTakeover": "Yerel proxy'yi kapat",
       "editConnection": "Bağlantıyı düzenle",
       "refreshCandidates": "Adayları yenile",
       "manualAdd": "Elle ekle",
@@ -5513,6 +5513,9 @@
       "apply": "Geçişi onayla",
       "applied": "{{count}} sağlayıcı taşındı",
       "rolledBack": "{{count}} sağlayıcı geri alındı"
+    },
+    "gateway": {
+      "title": "Yerel proxy"
     }
   },
   "cursor": {
