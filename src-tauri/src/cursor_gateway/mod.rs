@@ -12,6 +12,8 @@ pub mod catalog;
 pub mod commands;
 pub mod config;
 pub mod features;
+pub mod compat;
+pub mod policy;
 pub mod diagnostics;
 pub mod migration;
 pub mod proto;
