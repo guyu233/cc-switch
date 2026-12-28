@@ -50,7 +50,7 @@
     "localProxy": false,
     "routeMode": false,
     "stack": false,
-    "desktopApp": false,
+    "desktopApp": true,
     "restartToApply": true
   },
   {

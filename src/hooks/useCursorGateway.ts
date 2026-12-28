@@ -5,7 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { promptCursorRestartIfRunning } from "@/lib/cursorRestartPrompt";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import {
   cursorGatewayApi,
   type CatalogView,
@@ -277,13 +277,21 @@ export function useProbeCursorTabNodes() {
 
 export function useInstallGatewayCa() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const invalidate = useInvalidateCursor();
   return useMutation({
     mutationFn: cursorGatewayApi.installCa,
     onSuccess: () => {
-      toast.success(t("cursorGateway.ca.installed"));
       invalidate();
-      void promptCursorRestartIfRunning("caInstalled");
+      showDesktopRestartableToast({
+        app: "cursor",
+        message: t("cursorGateway.ca.installed"),
+        t,
+        options: { closeButton: true },
+        queryClient,
+        requireRunning: true,
+        appendRestartHint: true,
+      });
     },
     onError: (error: unknown) => {
       toast.error(
@@ -295,13 +303,21 @@ export function useInstallGatewayCa() {
 
 export function useRegenerateGatewayCa() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const invalidate = useInvalidateCursor();
   return useMutation({
     mutationFn: cursorGatewayApi.regenerateCa,
     onSuccess: () => {
-      toast.success(t("cursorGateway.ca.regenerated"));
       invalidate();
-      void promptCursorRestartIfRunning("caRegenerated");
+      showDesktopRestartableToast({
+        app: "cursor",
+        message: t("cursorGateway.ca.regenerated"),
+        t,
+        options: { closeButton: true },
+        queryClient,
+        requireRunning: true,
+        appendRestartHint: true,
+      });
     },
     onError: (error: unknown) => {
       toast.error(
@@ -356,16 +372,21 @@ export function useSetCursorGatewayEnabled() {
     mutationFn: (enabled: boolean): Promise<CursorGatewayStatus> =>
       enabled ? cursorGatewayApi.enable() : cursorGatewayApi.disable(),
     onSuccess: (status, enabled) => {
-      toast.success(
-        enabled
-          ? t("cursorGateway.takeover.enabled")
-          : t("cursorGateway.takeover.disabled"),
-      );
       queryClient.setQueryData(CURSOR_STATUS_KEY, status);
       invalidate();
-      void promptCursorRestartIfRunning(
-        enabled ? "takeoverEnabled" : "takeoverDisabled",
-      );
+      showDesktopRestartableToast({
+        app: "cursor",
+        message: t(
+          enabled
+            ? "cursorGateway.takeover.enabled"
+            : "cursorGateway.takeover.disabled",
+        ),
+        t,
+        options: { closeButton: true },
+        queryClient,
+        requireRunning: true,
+        appendRestartHint: true,
+      });
     },
     onError: (error: unknown, enabled) => {
       invalidate();
@@ -390,26 +411,18 @@ export function useForceDisableCursorGateway() {
     onSuccess: (status) => {
       queryClient.setQueryData(CURSOR_STATUS_KEY, status);
       invalidate();
-      toast.success(t("cursorGateway.takeover.forceDisabled"));
-      void promptCursorRestartIfRunning("takeoverDisabled");
+      showDesktopRestartableToast({
+        app: "cursor",
+        message: t("cursorGateway.takeover.forceDisabled"),
+        t,
+        options: { closeButton: true },
+        queryClient,
+        requireRunning: true,
+        appendRestartHint: true,
+      });
     },
     onError: (error: unknown) => {
       toast.error(errorMessage(error));
-    },
-  });
-}
-
-export function useRestartCursor() {
-  const { t } = useTranslation();
-  return useMutation({
-    mutationFn: cursorGatewayApi.restartCursor,
-    onSuccess: () => {
-      toast.success(t("cursorGateway.restart.done"));
-    },
-    onError: (error: unknown) => {
-      toast.error(
-        t("cursorGateway.restart.failed", { error: errorMessage(error) }),
-      );
     },
   });
 }

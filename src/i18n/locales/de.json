@@ -2662,7 +2662,12 @@
       "noFirstToken": "Keine Zeit bis zum ersten Token, daher keine Geschwindigkeit",
       "providerId": "Anbieter-ID",
       "copyRequestId": "Anfrage-ID kopieren",
-      "requestIdCopied": "Anfrage-ID kopiert"
+      "requestIdCopied": "Anfrage-ID kopiert",
+      "requestSource": "Anfragequelle",
+      "cursorFeature": "Funktionsroute",
+      "windowType": "Fenstertyp",
+      "protocols": "Protokolle (Client → Upstream)",
+      "errorKind": "Fehlertyp"
     },
     "sources": {
       "scanTitle": "Sitzungsprotokolle automatisch scannen",
@@ -5467,19 +5472,7 @@
     },
     "restart": {
       "manual": "Cursor neu starten",
-      "manualBusy": "Wird neu gestartet…",
-      "titleEnabled": "Übernahme aktiviert. Cursor neu starten?",
-      "titleDisabled": "Übernahme deaktiviert. Cursor neu starten?",
-      "titleCaInstalled": "Lokales CA-Zertifikat aktualisiert. Cursor neu starten?",
-      "titleCaRegenerated": "Lokales CA-Zertifikat neu erzeugt. Cursor neu starten?",
-      "descTakeover": "Die Proxy-Einstellungen wurden aktualisiert. Wenn du Cursor jetzt neu startest, wird die neue Konfiguration sofort wirksam; du kannst Cursor auch später manuell neu starten.",
-      "descCaInstalled": "Wenn du Cursor jetzt neu startest, wird das neue Zertifikatsvertrauen sofort wirksam; du kannst Cursor auch später manuell neu starten.",
-      "descCaRegenerated": "Das neue Zertifikat wird erst nach einem Neustart von Cursor wirksam. Ein sofortiger Neustart beendet den lokalen Proxy von CC Switch nicht; du kannst Cursor auch später manuell neu starten.",
-      "confirm": "Jetzt neu starten",
-      "later": "Später manuell neu starten",
-      "busy": "Wird neu gestartet…",
-      "done": "Cursor wurde neu gestartet",
-      "failed": "Cursor konnte nicht neu gestartet werden: {{error}}"
+      "manualBusy": "Wird neu gestartet…"
     },
     "ca": {
       "install": "Zertifikat installieren",
@@ -5552,7 +5545,8 @@
       "rolledBack": "{{count}} Anbieter zurückgerollt"
     },
     "gateway": {
-      "title": "Lokaler Proxy"
+      "title": "Lokaler Proxy",
+      "conflicts": "Ausstehende Einstellungen: {{keys}}"
     },
     "topbar": {
       "label": "Cursor lokaler Proxy",
@@ -5590,6 +5584,19 @@
     "form": {
       "advancedConnection": "Advanced connection",
       "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
+    },
+    "account": {
+      "title": "Kontostatus (lokale Simulation)",
+      "label": "Lokale Simulation",
+      "description": "Standardmäßig aus. Wenn aktiviert, simuliert die Cursor-Verbindung über den lokalen Proxy lokal den Ultra-Status und fängt Konto-/Nutzungsabfragen ab; es wird nicht in Nutzungs-, Abrechnungs- oder externe Berichte geschrieben und das offizielle Kontingent nicht verändert. Beim Deaktivieren, Zurückwechseln zu offiziell, Deinstallieren oder nach einer Absturzrecovery wird state.vscdb anhand des Journals wiederhergestellt.",
+      "stateEnabled": "Lokale Simulation aktiviert",
+      "stateDisabled": "Lokale Simulation deaktiviert",
+      "injected": "In state.vscdb eingefügt",
+      "realAccount": "Echtes Konto erkannt, nicht überschrieben",
+      "journalPending": "Ausstehendes Konto-Journal zur Wiederherstellung",
+      "forceRestore": "Kontostatus zwangsweise wiederherstellen",
+      "restoreDone": "Kontostatus wiederhergestellt",
+      "toggleFailed": "Lokale Simulation konnte nicht umgeschaltet werden: {{error}}"
     }
   },
   "cursor": {

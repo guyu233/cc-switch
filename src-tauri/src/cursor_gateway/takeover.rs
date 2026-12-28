@@ -528,25 +528,6 @@ impl CursorGateway {
             .to_string())
     }
 
-    /// 检测本机 Cursor 是否正在运行（只查询进程，不触碰配置）。
-    pub async fn cursor_running(&self) -> bool {
-        super::process::is_cursor_running().await
-    }
-
-    /// 用户确认后重启 Cursor；只记录脱敏的成功/失败事件。
-    pub async fn restart_cursor(&self) -> Result<(), AppError> {
-        match super::process::restart_cursor().await {
-            Ok(()) => {
-                self.record_event("restart_cursor", "ok", None);
-                Ok(())
-            }
-            Err(error) => {
-                self.record_event("restart_cursor", "error", Some(error.to_string()));
-                Err(error)
-            }
-        }
-    }
-
     fn runtime_is_running(&self) -> bool {
         // 命令是同步入口，用 try_lock 读取运行标志；拿不到锁说明正在切换，按运行中处理。
         match self.runtime.try_lock() {

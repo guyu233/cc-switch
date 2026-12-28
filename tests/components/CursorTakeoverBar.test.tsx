@@ -1,14 +1,18 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, it, vi } from "vitest";
 import { CursorTakeoverBar } from "@/components/cursor-gateway/CursorTakeoverBar";
+import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import type { CursorGatewayStatus } from "@/lib/api/cursorGateway";
+import { toast } from "@/lib/toast";
+import { dismissDesktopRestartRequest } from "@/utils/desktopRestartToast";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@/lib/toast", () => ({
+  showScopedSuccess: undefined,
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 vi.mock("react-i18next", () => ({
@@ -44,8 +48,14 @@ function renderBar(
   const client = createTestQueryClient();
   vi.mocked(invoke).mockImplementation(async (command: string) => {
     if (command === "cursor_gateway_status") return status;
-    if (command === "cursor_gateway_cursor_running")
-      return options.cursorRunning ?? false;
+    if (command === "get_desktop_app_status")
+      return {
+        supported: true,
+        installed: true,
+        running: options.cursorRunning ?? false,
+        displayName: "Cursor",
+      };
+    if (command === "restart_desktop_app") return null;
     if (command === "cursor_gateway_enable")
       return {
         ...status,
@@ -60,12 +70,28 @@ function renderBar(
   render(
     <QueryClientProvider client={client}>
       <CursorTakeoverBar />
+      <DesktopAppRestartHost />
     </QueryClientProvider>,
   );
 }
 
+function restartActionFromToast() {
+  const call = vi
+    .mocked(toast.success)
+    .mock.calls.find(([, options]) => Boolean(options && (options as { action?: unknown }).action));
+  return call?.[1] as
+    | { action?: { label: string; onClick: () => void } }
+    | undefined;
+}
+
+function invokedCommands() {
+  return vi.mocked(invoke).mock.calls.map(([command]) => command);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
+  dismissDesktopRestartRequest();
 });
 
 it("enables route takeover when the switch is turned on", async () => {
@@ -202,58 +228,77 @@ it("regenerates the CA while takeover is running and warns about the proxy resta
   );
 });
 
-it("prompts to restart Cursor after enabling takeover and restarts on consent", async () => {
+it("offers to restart Cursor after enabling takeover when Cursor is running", async () => {
   renderBar(baseStatus, { cursorRunning: true });
   const toggle = await screen.findByRole("switch", {
     name: "cursorGateway.topbar.label",
   });
   await waitFor(() => expect(toggle).not.toBeDisabled());
   await userEvent.click(toggle);
+  await waitFor(() => expect(invokedCommands()).toContain("cursor_gateway_enable"));
   await waitFor(() =>
-    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
-      "cursor_gateway_enable",
+    expect(restartActionFromToast()?.action?.label).toBe(
+      "appPage.desktopApp.restartApp",
     ),
   );
-  const dialog = await screen.findByTestId("cursor-restart-dialog");
-  expect(dialog).toHaveTextContent("cursorGateway.restart.titleEnabled");
-  await userEvent.click(screen.getByTestId("cursor-restart-confirm"));
-  await waitFor(() =>
-    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
-      "cursor_gateway_restart_cursor",
-    ),
-  );
-});
+  expect(invokedCommands()).toContain("get_desktop_app_status");
 
-it("does not restart Cursor when the user chooses to restart later", async () => {
-  renderBar(baseStatus, { cursorRunning: true });
-  const toggle = await screen.findByRole("switch", {
-    name: "cursorGateway.topbar.label",
+  await act(async () => {
+    restartActionFromToast()!.action!.onClick();
   });
-  await waitFor(() => expect(toggle).not.toBeDisabled());
-  await userEvent.click(toggle);
-  await screen.findByTestId("cursor-restart-dialog");
-  await userEvent.click(screen.getByTestId("cursor-restart-later"));
   expect(
-    vi.mocked(invoke).mock.calls.map(([command]) => command),
-  ).not.toContain("cursor_gateway_restart_cursor");
+    await screen.findByText(/appPage\.desktopApp\.confirmRestartTitle/),
+  ).toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole("button", { name: "appPage.desktopApp.confirmRestart" }),
+  );
+  await waitFor(() =>
+    expect(invokedCommands()).toContain("restart_desktop_app"),
+  );
+  expect(
+    vi.mocked(invoke).mock.calls.find(([command]) => command === "restart_desktop_app")?.[1],
+  ).toEqual({ app: "cursor" });
 });
 
-it("does not prompt to restart Cursor when Cursor is not running", async () => {
+it("does not restart Cursor when the consent dialog is cancelled", async () => {
+  renderBar(baseStatus, { cursorRunning: true });
+  const toggle = await screen.findByRole("switch", {
+    name: "cursorGateway.topbar.label",
+  });
+  await waitFor(() => expect(toggle).not.toBeDisabled());
+  await userEvent.click(toggle);
+  await waitFor(() =>
+    expect(restartActionFromToast()?.action?.label).toBe(
+      "appPage.desktopApp.restartApp",
+    ),
+  );
+  await act(async () => {
+    restartActionFromToast()!.action!.onClick();
+  });
+  await screen.findByText(/appPage\.desktopApp\.confirmRestartTitle/);
+  await userEvent.click(screen.getByRole("button", { name: "common.cancel" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByText(/appPage\.desktopApp\.confirmRestartTitle/),
+    ).not.toBeInTheDocument(),
+  );
+  expect(invokedCommands()).not.toContain("restart_desktop_app");
+});
+
+it("does not offer a restart action when Cursor is not running", async () => {
   renderBar(baseStatus, { cursorRunning: false });
   const toggle = await screen.findByRole("switch", {
     name: "cursorGateway.topbar.label",
   });
   await waitFor(() => expect(toggle).not.toBeDisabled());
   await userEvent.click(toggle);
-  await waitFor(() =>
-    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
-      "cursor_gateway_enable",
-    ),
-  );
-  expect(screen.queryByTestId("cursor-restart-dialog")).not.toBeInTheDocument();
+  await waitFor(() => expect(invokedCommands()).toContain("cursor_gateway_enable"));
+  await waitFor(() => expect(invokedCommands()).toContain("get_desktop_app_status"));
+  expect(restartActionFromToast()).toBeUndefined();
+  expect(invokedCommands()).not.toContain("restart_desktop_app");
 });
 
-it("prompts to restart Cursor after regenerating the CA", async () => {
+it("offers to restart Cursor after regenerating the CA", async () => {
   renderBar(
     {
       ...baseStatus,
@@ -268,24 +313,40 @@ it("prompts to restart Cursor after regenerating the CA", async () => {
     await screen.findByTestId("cursor-topbar-regenerate-ca-checkbox"),
   );
   await userEvent.click(await screen.findByTestId("cursor-topbar-ca-confirm"));
-  const dialog = await screen.findByTestId("cursor-restart-dialog");
-  expect(dialog).toHaveTextContent("cursorGateway.restart.titleCaRegenerated");
-  await userEvent.click(screen.getByTestId("cursor-restart-confirm"));
   await waitFor(() =>
-    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
-      "cursor_gateway_restart_cursor",
+    expect(invokedCommands()).toContain("cursor_gateway_regenerate_ca"),
+  );
+  await waitFor(() =>
+    expect(restartActionFromToast()?.action?.label).toBe(
+      "appPage.desktopApp.restartApp",
     ),
+  );
+  await act(async () => {
+    restartActionFromToast()!.action!.onClick();
+  });
+  expect(
+    await screen.findByText(/appPage\.desktopApp\.confirmRestartTitle/),
+  ).toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole("button", { name: "appPage.desktopApp.confirmRestart" }),
+  );
+  await waitFor(() =>
+    expect(invokedCommands()).toContain("restart_desktop_app"),
   );
 });
 
-it("manually restarts Cursor from the topbar button", async () => {
-  renderBar(baseStatus);
+it("manually restarts Cursor from the topbar button via the shared confirm flow", async () => {
+  renderBar(baseStatus, { cursorRunning: true });
   const restart = await screen.findByTestId("cursor-topbar-restart-cursor");
   expect(restart).toHaveTextContent("cursorGateway.restart.manual");
   await userEvent.click(restart);
+  expect(
+    await screen.findByText(/appPage\.desktopApp\.confirmRestartTitle/),
+  ).toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole("button", { name: "appPage.desktopApp.confirmRestart" }),
+  );
   await waitFor(() =>
-    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
-      "cursor_gateway_restart_cursor",
-    ),
+    expect(invokedCommands()).toContain("restart_desktop_app"),
   );
 });

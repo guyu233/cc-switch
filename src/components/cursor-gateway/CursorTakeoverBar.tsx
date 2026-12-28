@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { CircleHelp, Loader2, RotateCw, Route, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,16 +13,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { HoverTip } from "@/components/ui/hover-tip";
-import { CursorRestartDialog } from "@/components/cursor-gateway/CursorRestartDialog";
 import {
   useCursorGatewayStatus,
   useInstallGatewayCa,
   useRegenerateGatewayCa,
-  useRestartCursor,
   useSetCursorGatewayEnabled,
 } from "@/hooks/useCursorGateway";
+import { desktopAppApi } from "@/lib/api/desktopApp";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import { requestDesktopAppRestart } from "@/utils/desktopRestartToast";
+import { extractErrorMessage } from "@/utils/errorUtils";
 
 /**
  * Cursor 主页顶部的接管按钮：位置和高度对齐 Grok Build 等应用的 ModeTabs 模式行。
@@ -29,11 +31,12 @@ import { cn } from "@/lib/utils";
  */
 export function CursorTakeoverBar() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const statusQuery = useCursorGatewayStatus();
   const setEnabled = useSetCursorGatewayEnabled();
   const installCa = useInstallGatewayCa();
   const regenerateCa = useRegenerateGatewayCa();
-  const restartCursor = useRestartCursor();
+  const [restartingCursor, setRestartingCursor] = useState(false);
   const [confirmDisable, setConfirmDisable] = useState(false);
   const [caDialogOpen, setCaDialogOpen] = useState(false);
   const [shouldRegenerate, setShouldRegenerate] = useState(false);
@@ -63,6 +66,31 @@ export function CursorTakeoverBar() {
       return;
     }
     setEnabled.mutate(true);
+  };
+
+  /** 走 CCS 统一的桌面应用重启流程：运行中先弹确认（可勾选不再提示），同意后再杀进程并拉起。 */
+  const handleRestartCursor = async () => {
+    if (restartingCursor) return;
+    setRestartingCursor(true);
+    try {
+      const desktop = await desktopAppApi.getStatus("cursor", false);
+      requestDesktopAppRestart({
+        app: "cursor",
+        displayName: desktop.displayName || "Cursor",
+        running: Boolean(desktop.supported && desktop.installed && desktop.running),
+        t,
+        queryClient,
+      });
+    } catch (error) {
+      toast.error(
+        t("appPage.desktopApp.restartFailed", {
+          name: "Cursor",
+          error: extractErrorMessage(error),
+        }),
+      );
+    } finally {
+      setRestartingCursor(false);
+    }
   };
 
   return (
@@ -131,11 +159,11 @@ export function CursorTakeoverBar() {
           variant="quiet"
           size="compact"
           className="ms-auto"
-          disabled={restartCursor.isPending || setEnabled.isPending}
+          disabled={restartingCursor || setEnabled.isPending}
           data-testid="cursor-topbar-restart-cursor"
-          onClick={() => restartCursor.mutate()}
+          onClick={() => void handleRestartCursor()}
         >
-          {restartCursor.isPending ? (
+          {restartingCursor ? (
             <Loader2
               className="h-3.5 w-3.5 animate-spin"
               aria-hidden="true"
@@ -147,7 +175,7 @@ export function CursorTakeoverBar() {
               aria-hidden="true"
             />
           )}
-          {restartCursor.isPending
+          {restartingCursor
             ? t("cursorGateway.restart.manualBusy")
             : t("cursorGateway.restart.manual")}
         </Button>
@@ -218,8 +246,6 @@ export function CursorTakeoverBar() {
           </div>
         </div>
       </div>
-
-      <CursorRestartDialog />
 
       <Dialog
         open={caDialogOpen}

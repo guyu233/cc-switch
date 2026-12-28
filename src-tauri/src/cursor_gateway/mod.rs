@@ -14,7 +14,6 @@ pub mod config;
 pub mod features;
 pub mod compat;
 pub mod policy;
-pub mod process;
 pub mod runtime;
 pub mod session;
 pub mod diagnostics;

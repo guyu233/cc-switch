@@ -5472,19 +5472,7 @@
     },
     "restart": {
       "manual": "重启 Cursor",
-      "manualBusy": "正在重启…",
-      "titleEnabled": "接管已开启，是否重启 Cursor？",
-      "titleDisabled": "接管已关闭，是否重启 Cursor？",
-      "titleCaInstalled": "本地 CA 已更新，是否重启 Cursor？",
-      "titleCaRegenerated": "本地 CA 已重新生成，是否重启 Cursor？",
-      "descTakeover": "代理配置已更新，立即重启 Cursor 可使新配置马上生效；你也可以稍后手动重启。",
-      "descCaInstalled": "立即重启 Cursor 可使新的证书信任生效；你也可以稍后手动重启。",
-      "descCaRegenerated": "新证书需要重启 Cursor 后生效；立即重启不会停止 CC Switch 本地代理，你也可以稍后手动重启。",
-      "confirm": "立即重启",
-      "later": "稍后手动重启",
-      "busy": "正在重启…",
-      "done": "已重启 Cursor",
-      "failed": "重启 Cursor 失败：{{error}}"
+      "manualBusy": "正在重启…"
     },
     "ca": {
       "install": "安装证书",

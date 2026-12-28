@@ -2662,7 +2662,12 @@
       "noFirstToken": "沒有首字計時，不算速度",
       "providerId": "供應商 ID",
       "copyRequestId": "複製請求 ID",
-      "requestIdCopied": "已複製請求 ID"
+      "requestIdCopied": "已複製請求 ID",
+      "requestSource": "請求來源",
+      "cursorFeature": "功能路由",
+      "windowType": "視窗類型",
+      "protocols": "協定（用戶端 → 上游）",
+      "errorKind": "錯誤類型"
     },
     "sources": {
       "scanTitle": "自動掃描工作階段日誌",
@@ -5467,19 +5472,7 @@
     },
     "restart": {
       "manual": "重啟 Cursor",
-      "manualBusy": "正在重啟…",
-      "titleEnabled": "接管已開啟，是否重啟 Cursor？",
-      "titleDisabled": "接管已關閉，是否重啟 Cursor？",
-      "titleCaInstalled": "本機 CA 已更新，是否重啟 Cursor？",
-      "titleCaRegenerated": "本機 CA 已重新產生，是否重啟 Cursor？",
-      "descTakeover": "代理設定已更新，立即重啟 Cursor 可使新設定馬上生效；你也可以稍後手動重啟。",
-      "descCaInstalled": "立即重啟 Cursor 可使新的憑證信任生效；你也可以稍後手動重啟。",
-      "descCaRegenerated": "新憑證需要重啟 Cursor 後生效；立即重啟不會停止 CC Switch 本機代理，你也可以稍後手動重啟。",
-      "confirm": "立即重啟",
-      "later": "稍後手動重啟",
-      "busy": "正在重啟…",
-      "done": "已重啟 Cursor",
-      "failed": "重啟 Cursor 失敗：{{error}}"
+      "manualBusy": "正在重啟…"
     },
     "ca": {
       "install": "安裝憑證",
@@ -5552,7 +5545,8 @@
       "rolledBack": "已回滾 {{count}} 家供應商"
     },
     "gateway": {
-      "title": "本機代理"
+      "title": "本機代理",
+      "conflicts": "待處理設定：{{keys}}"
     },
     "topbar": {
       "label": "Cursor 本機代理",
@@ -5590,6 +5584,19 @@
     "form": {
       "advancedConnection": "進階連線",
       "advancedConnectionHint": "自訂上游協定、完整 URL 等；僅在使用非預設協定或相容閘道時需要"
+    },
+    "account": {
+      "title": "帳號狀態（本地模擬）",
+      "label": "本地模擬",
+      "description": "預設關閉。開啟後在 Cursor 本地代理連線中本地模擬 Ultra 狀態並攔截帳號/用量查詢回應；不寫入用量頁、帳單頁或對外報表，也不改寫官方額度。關閉、切回官方、卸載或崩潰恢復時依 journal 還原 state.vscdb。",
+      "stateEnabled": "本地模擬已開啟",
+      "stateDisabled": "本地模擬已關閉",
+      "injected": "已注入 state.vscdb",
+      "realAccount": "偵測到真實帳號，未覆蓋",
+      "journalPending": "有未還原的帳號 journal",
+      "forceRestore": "強制還原帳號狀態",
+      "restoreDone": "帳號狀態已還原",
+      "toggleFailed": "切換本地模擬失敗：{{error}}"
     }
   },
   "cursor": {

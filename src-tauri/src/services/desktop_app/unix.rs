@@ -75,6 +75,12 @@ pub(super) fn find_target(app: &AppType, home: &Path, _discovery: &Discovery) ->
         AppType::Agy => {
             crate::agy_config::desktop_launch_target().filter(|path| is_macos_bundle(path))
         }
+        AppType::Cursor => [
+            PathBuf::from("/Applications/Cursor.app"),
+            home.join("Applications/Cursor.app"),
+        ]
+        .into_iter()
+        .find(|path| is_macos_bundle(path)),
         _ => None,
     }
 }
@@ -337,6 +343,7 @@ pub(super) fn find_target(app: &AppType, home: &Path, discovery: &Discovery) -> 
             "/usr/lib/codex-desktop/codex-desktop",
         ],
         AppType::ClaudeDesktop => CLAUDE_PACKAGES,
+        AppType::Cursor => CURSOR_PACKAGES,
         AppType::Agy => &[
             "/opt/Antigravity/antigravity",
             "/usr/bin/antigravity",
@@ -529,6 +536,8 @@ impl ProcessTracker for LinuxProcessTracker {
 
 #[cfg(any(target_os = "linux", test))]
 const CLAUDE_PACKAGES: &[&str] = &["/opt/Claude/claude", "/opt/claude-desktop/claude"];
+#[cfg(any(target_os = "linux", test))]
+const CURSOR_PACKAGES: &[&str] = &["/usr/share/cursor/cursor", "/opt/Cursor/cursor", "/opt/cursor/cursor"];
 
 #[cfg(any(target_os = "linux", test))]
 #[derive(Default)]
@@ -545,6 +554,7 @@ impl LinuxDesktopIndex {
         let names: &[&str] = match app {
             "codex" => &["chatgpt", "codex-desktop"],
             "claude-desktop" => &["claude-desktop"],
+            "cursor" => &["cursor"],
             "agy" => &["antigravity"],
             _ => return None,
         };
@@ -696,6 +706,7 @@ fn parse_linux_desktop_entry(stem: &str, content: &str) -> Option<(&'static str,
     let mut codex = is_codex_desktop_identifier(stem);
     let mut claude = stem.contains("claude") && !stem.contains("claude-code");
     let mut agy = stem.contains("antigravity");
+    let mut cursor = stem == "cursor" || stem == "cursor-desktop";
 
     for line in content.lines() {
         let trimmed = line.trim();
@@ -723,18 +734,20 @@ fn parse_linux_desktop_entry(stem: &str, content: &str) -> Option<(&'static str,
                 codex |= is_codex_desktop_identifier(&lower);
                 claude |= lower == "claude" || lower == "claude desktop";
                 agy |= lower == "antigravity" || lower == "antigravity desktop";
+                cursor |= lower == "cursor" || lower == "cursor desktop";
             }
             "Icon" | "StartupWMClass" => {
                 let lower = value.to_ascii_lowercase();
                 codex |= is_codex_desktop_identifier(&lower);
                 claude |= lower.contains("claude") && !lower.contains("claude-code");
                 agy |= lower.contains("antigravity");
+                cursor |= lower == "cursor" || lower == "cursor-desktop";
             }
             _ => {}
         }
     }
 
-    if !(codex || claude || agy) {
+    if !(codex || claude || agy || cursor) {
         return None;
     }
 
@@ -747,6 +760,7 @@ fn parse_linux_desktop_entry(stem: &str, content: &str) -> Option<(&'static str,
     let matches = match app {
         "codex" => codex && !stem.contains("codex-cli") && !stem.contains("codex_cli"),
         "claude-desktop" => claude,
+        "cursor" => cursor && !stem.contains("cursor-cli") && !stem.contains("cursor_cli"),
         "agy" => agy,
         _ => false,
     };
@@ -777,6 +791,8 @@ fn linux_appimage_app(path: &Path) -> Option<&'static str> {
     }
     if lower.contains("claude") && !lower.contains("claude-code") {
         Some("claude-desktop")
+    } else if lower.contains("cursor") && !lower.contains("cursor-cli") {
+        Some("cursor")
     } else {
         None
     }
@@ -801,6 +817,12 @@ fn linux_gui_command(path: &Path) -> Option<&'static str> {
             .any(|package| path == Path::new(package))
     {
         Some("claude-desktop")
+    } else if name.eq_ignore_ascii_case("cursor")
+        || CURSOR_PACKAGES
+            .iter()
+            .any(|package| path == Path::new(package))
+    {
+        Some("cursor")
     } else if name.eq_ignore_ascii_case("antigravity") {
         Some("agy")
     } else {

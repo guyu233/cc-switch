@@ -2662,7 +2662,12 @@
       "noFirstToken": "最初のトークンの計測がないため速度は出しません",
       "providerId": "プロバイダー ID",
       "copyRequestId": "リクエスト ID をコピー",
-      "requestIdCopied": "リクエスト ID をコピーしました"
+      "requestIdCopied": "リクエスト ID をコピーしました",
+      "requestSource": "リクエスト元",
+      "cursorFeature": "機能ルート",
+      "windowType": "ウィンドウ種別",
+      "protocols": "プロトコル（クライアント → 上流）",
+      "errorKind": "エラー種別"
     },
     "sources": {
       "scanTitle": "セッションログを自動スキャン",
@@ -5467,19 +5472,7 @@
     },
     "restart": {
       "manual": "Cursor を再起動",
-      "manualBusy": "再起動中…",
-      "titleEnabled": "テイクオーバーを有効にしました。Cursor を再起動しますか？",
-      "titleDisabled": "テイクオーバーを無効にしました。Cursor を再起動しますか？",
-      "titleCaInstalled": "ローカル CA を更新しました。Cursor を再起動しますか？",
-      "titleCaRegenerated": "ローカル CA を再生成しました。Cursor を再起動しますか？",
-      "descTakeover": "プロキシ設定が更新されました。今すぐ Cursor を再起動すると新しい設定がすぐに反映されます。後で手動で再起動することもできます。",
-      "descCaInstalled": "今すぐ Cursor を再起動すると新しい証明書の信頼が反映されます。後で手動で再起動することもできます。",
-      "descCaRegenerated": "新しい証明書は Cursor の再起動後に反映されます。今すぐ再起動しても CC Switch のローカルプロキシは停止しません。後で手動で再起動することもできます。",
-      "confirm": "今すぐ再起動",
-      "later": "後で手動で再起動",
-      "busy": "再起動中…",
-      "done": "Cursor を再起動しました",
-      "failed": "Cursor の再起動に失敗しました：{{error}}"
+      "manualBusy": "再起動中…"
     },
     "ca": {
       "install": "証明書をインストール",
@@ -5552,7 +5545,8 @@
       "rolledBack": "{{count}} 社のプロバイダーをロールバックしました"
     },
     "gateway": {
-      "title": "ローカルプロキシ"
+      "title": "ローカルプロキシ",
+      "conflicts": "未処理の設定：{{keys}}"
     },
     "topbar": {
       "label": "Cursor ローカルプロキシ",
@@ -5590,6 +5584,19 @@
     "form": {
       "advancedConnection": "Advanced connection",
       "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
+    },
+    "account": {
+      "title": "アカウント状態（ローカル模擬）",
+      "label": "ローカル模擬",
+      "description": "既定では無効。有効にすると Cursor のローカルプロキシ接続で Ultra 状態をローカルに模擬し、アカウント/使用量クエリの応答を傍受します。使用量ページ、請求ページ、外部レポートには書き込まず、公式クォータも変更しません。無効化、公式への切り戻し、アンインストール、クラッシュ復旧時は journal に従って state.vscdb を復元します。",
+      "stateEnabled": "ローカル模擬が有効",
+      "stateDisabled": "ローカル模擬が無効",
+      "injected": "state.vscdb に注入済み",
+      "realAccount": "実際のアカウントを検出したため上書きしません",
+      "journalPending": "未復元のアカウント journal があります",
+      "forceRestore": "アカウント状態を強制復元",
+      "restoreDone": "アカウント状態を復元しました",
+      "toggleFailed": "ローカル模擬の切り替えに失敗しました：{{error}}"
     }
   },
   "cursor": {

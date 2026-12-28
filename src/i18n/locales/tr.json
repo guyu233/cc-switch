@@ -2594,7 +2594,12 @@
       "noFirstToken": "İlk token zamanlaması yok, dolayısıyla hız yok",
       "providerId": "Sağlayıcı kimliği",
       "copyRequestId": "Talep kimliğini kopyala",
-      "requestIdCopied": "Talep kimliği kopyalandı"
+      "requestIdCopied": "Talep kimliği kopyalandı",
+      "requestSource": "İstek kaynağı",
+      "cursorFeature": "Özellik rotası",
+      "windowType": "Pencere türü",
+      "protocols": "Protokoller (istemci → üst akış)",
+      "errorKind": "Hata türü"
     },
     "sources": {
       "scanTitle": "Oturum günlüklerini otomatik olarak tara",
@@ -5467,19 +5472,7 @@
     },
     "restart": {
       "manual": "Cursor'ı yeniden başlat",
-      "manualBusy": "Yeniden başlatılıyor…",
-      "titleEnabled": "Yerel proxy açıldı. Cursor yeniden başlatılsın mı?",
-      "titleDisabled": "Yerel proxy kapatıldı. Cursor yeniden başlatılsın mı?",
-      "titleCaInstalled": "Yerel CA güncellendi. Cursor yeniden başlatılsın mı?",
-      "titleCaRegenerated": "Yerel CA yeniden oluşturuldu. Cursor yeniden başlatılsın mı?",
-      "descTakeover": "Proxy ayarları güncellendi. Yeni ayarların hemen geçerli olması için Cursor'ı şimdi yeniden başlatın; daha sonra da elle yeniden başlatabilirsiniz.",
-      "descCaInstalled": "Yeni sertifika güveninin geçerli olması için Cursor'ı şimdi yeniden başlatın; daha sonra da elle yeniden başlatabilirsiniz.",
-      "descCaRegenerated": "Yeni sertifika Cursor yeniden başlatıldıktan sonra geçerli olur. Şimdi yeniden başlatmak CC Switch yerel proxy'sini durdurmaz; daha sonra da elle yeniden başlatabilirsiniz.",
-      "confirm": "Şimdi yeniden başlat",
-      "later": "Daha sonra elle yeniden başlat",
-      "busy": "Yeniden başlatılıyor…",
-      "done": "Cursor yeniden başlatıldı",
-      "failed": "Cursor yeniden başlatılamadı: {{error}}"
+      "manualBusy": "Yeniden başlatılıyor…"
     },
     "ca": {
       "install": "Sertifikayı yükle",
@@ -5552,7 +5545,8 @@
       "rolledBack": "{{count}} sağlayıcı geri alındı"
     },
     "gateway": {
-      "title": "Yerel proxy"
+      "title": "Yerel proxy",
+      "conflicts": "Bekleyen ayarlar: {{keys}}"
     },
     "topbar": {
       "label": "Cursor yerel proxy",
@@ -5590,6 +5584,19 @@
     "form": {
       "advancedConnection": "Advanced connection",
       "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
+    },
+    "account": {
+      "title": "Hesap durumu (yerel simülasyon)",
+      "label": "Yerel simülasyon",
+      "description": "Varsayılan olarak kapalıdır. Etkinleştirildiğinde Cursor yerel proxy bağlantısında Ultra durumunu yerel olarak simüle eder ve hesap/kullanım sorgusu yanıtlarını yakalar; kullanım, faturalandırma veya harici raporlara yazılmaz ve resmi kotayı değiştirmez. Devre dışı bırakma, resmi moda dönüş, kaldırma veya çökme kurtarma sırasında state.vscdb journal ile geri yüklenir.",
+      "stateEnabled": "Yerel simülasyon etkin",
+      "stateDisabled": "Yerel simülasyon devre dışı",
+      "injected": "state.vscdb'ye enjekte edildi",
+      "realAccount": "Gerçek hesap algılandı, üzerine yazılmadı",
+      "journalPending": "Geri yüklenecek hesap journal'ı var",
+      "forceRestore": "Hesap durumunu zorla geri yükle",
+      "restoreDone": "Hesap durumu geri yüklendi",
+      "toggleFailed": "Yerel simülasyon değiştirilemedi: {{error}}"
     }
   },
   "cursor": {

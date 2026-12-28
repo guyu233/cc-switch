@@ -5472,19 +5472,7 @@
     },
     "restart": {
       "manual": "Restart Cursor",
-      "manualBusy": "Restarting…",
-      "titleEnabled": "Takeover enabled. Restart Cursor?",
-      "titleDisabled": "Takeover disabled. Restart Cursor?",
-      "titleCaInstalled": "Local CA updated. Restart Cursor?",
-      "titleCaRegenerated": "Local CA regenerated. Restart Cursor?",
-      "descTakeover": "Proxy settings have been updated. Restart Cursor now for the change to take effect immediately, or restart it manually later.",
-      "descCaInstalled": "Restart Cursor now for the new certificate trust to take effect, or restart it manually later.",
-      "descCaRegenerated": "The new certificate takes effect after Cursor restarts. Restarting now does not stop the CC Switch local proxy, and you can also restart it manually later.",
-      "confirm": "Restart now",
-      "later": "Restart later",
-      "busy": "Restarting…",
-      "done": "Cursor restarted",
-      "failed": "Failed to restart Cursor: {{error}}"
+      "manualBusy": "Restarting…"
     },
     "ca": {
       "install": "Install certificate",

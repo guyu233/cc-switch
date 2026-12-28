@@ -430,7 +430,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
-                desktop_app: false,
+                desktop_app: true,
                 restart_to_apply: true,
             },
             AppType::OpenCode => AppSpec {

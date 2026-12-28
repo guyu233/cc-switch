@@ -85,6 +85,7 @@ pub(super) fn find_target(app: &AppType, home: &Path, discovery: &Discovery) -> 
         AppType::Agy => crate::agy_config::desktop_launch_target()
             .filter(|path| is_application_file(path))
             .map(Target::application),
+        AppType::Cursor => find_cursor_executable(home).map(Target::application),
         _ => None,
     }
 }
@@ -133,6 +134,7 @@ pub(super) fn is_current(target: &Target, app: &AppType) -> bool {
         AppType::Codex => has_image_name(path, "Codex.exe") && has_codex_resources(path),
         AppType::ClaudeDesktop => has_image_name(path, "Claude.exe"),
         AppType::Agy => !path.parent().is_some_and(crate::desktop_app::is_vscode_ide),
+        AppType::Cursor => has_image_name(path, "Cursor.exe"),
         _ => false,
     }
 }
@@ -250,6 +252,31 @@ fn has_codex_resources(executable: &Path) -> bool {
     ["app.asar", "owl-app.ini", "owl-electron-app.json"]
         .iter()
         .any(|name| resources.join(name).is_file())
+}
+
+/// Cursor 是 VS Code 衍生 IDE，`resources/app/product.json` 会让通用规则误判为 VS Code，
+/// 因此这里只按可执行文件名和 Cursor 自己的注册表/安装目录匹配。
+fn find_cursor_executable(home: &Path) -> Option<PathBuf> {
+    for entry in read_windows_uninstall_entries(|name| is_display_name_of(name, "Cursor")) {
+        for candidate in windows_exe_candidates_from_uninstall(&entry, &["Cursor.exe"]) {
+            if is_application_file(&candidate) && has_image_name(&candidate, "Cursor.exe") {
+                return Some(candidate);
+            }
+        }
+    }
+    let local = local_app_data(home);
+    [
+        local.join("Programs/cursor/Cursor.exe"),
+        local.join("Programs/Cursor/Cursor.exe"),
+        local.join("Cursor/Cursor.exe"),
+    ]
+    .into_iter()
+    .chain(
+        program_files_roots()
+            .into_iter()
+            .map(|root| root.join("Cursor/Cursor.exe")),
+    )
+    .find(|path| is_application_file(path))
 }
 
 fn find_claude_executable(home: &Path) -> Option<PathBuf> {

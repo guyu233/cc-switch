@@ -2657,7 +2657,12 @@
       "noFirstToken": "첫 토큰 시간 데이터가 없어 속도를 계산하지 않습니다.",
       "providerId": "공급자 ID",
       "copyRequestId": "요청 ID 복사",
-      "requestIdCopied": "요청 ID를 복사했습니다"
+      "requestIdCopied": "요청 ID를 복사했습니다",
+      "requestSource": "요청 출처",
+      "cursorFeature": "기능 라우트",
+      "windowType": "창 유형",
+      "protocols": "프로토콜(클라이언트 → 업스트림)",
+      "errorKind": "오류 유형"
     },
     "sources": {
       "scanTitle": "세션 로그를 자동으로 스캔",
@@ -5467,19 +5472,7 @@
     },
     "restart": {
       "manual": "Cursor 다시 시작",
-      "manualBusy": "다시 시작 중…",
-      "titleEnabled": "로컬 프록시가 켜졌습니다. Cursor를 다시 시작할까요?",
-      "titleDisabled": "로컬 프록시가 꺼졌습니다. Cursor를 다시 시작할까요?",
-      "titleCaInstalled": "로컬 CA가 업데이트되었습니다. Cursor를 다시 시작할까요?",
-      "titleCaRegenerated": "로컬 CA가 다시 생성되었습니다. Cursor를 다시 시작할까요?",
-      "descTakeover": "프록시 설정이 업데이트되었습니다. 지금 Cursor를 다시 시작하면 새 설정이 즉시 적용됩니다. 나중에 수동으로 다시 시작할 수도 있습니다.",
-      "descCaInstalled": "지금 Cursor를 다시 시작하면 새 인증서 신뢰가 적용됩니다. 나중에 수동으로 다시 시작할 수도 있습니다.",
-      "descCaRegenerated": "새 인증서는 Cursor를 다시 시작해야 적용됩니다. 지금 다시 시작해도 CC Switch 로컬 프록시는 중지되지 않습니다. 나중에 수동으로 다시 시작할 수도 있습니다.",
-      "confirm": "지금 다시 시작",
-      "later": "나중에 수동으로 다시 시작",
-      "busy": "다시 시작 중…",
-      "done": "Cursor를 다시 시작했습니다",
-      "failed": "Cursor 다시 시작 실패: {{error}}"
+      "manualBusy": "다시 시작 중…"
     },
     "ca": {
       "install": "인증서 설치",
@@ -5552,7 +5545,8 @@
       "rolledBack": "공급자 {{count}}개 롤백 완료"
     },
     "gateway": {
-      "title": "로컬 프록시"
+      "title": "로컬 프록시",
+      "conflicts": "대기 중인 설정: {{keys}}"
     },
     "topbar": {
       "label": "Cursor 로컬 프록시",
@@ -5590,6 +5584,19 @@
     "form": {
       "advancedConnection": "Advanced connection",
       "advancedConnectionHint": "Custom upstream protocol, full URL and related options for non-default protocols or compatible gateways"
+    },
+    "account": {
+      "title": "계정 상태(로컬 시뮬레이션)",
+      "label": "로컬 시뮬레이션",
+      "description": "기본적으로 꺼져 있습니다. 켜면 Cursor 로컬 프록시 연결에서 Ultra 상태를 로컬로 시뮬레이션하고 계정/사용량 쿼리 응답을 가로챕니다. 사용량, 청구 또는 외부 보고서에 기록하지 않으며 공식 할당량도 수정하지 않습니다. 끄기, 공식으로 전환, 제거 또는 충돌 복구 시 journal에 따라 state.vscdb를 복원합니다.",
+      "stateEnabled": "로컬 시뮬레이션 켜짐",
+      "stateDisabled": "로컬 시뮬레이션 꺼짐",
+      "injected": "state.vscdb에 주입됨",
+      "realAccount": "실제 계정이 감지되어 덮어쓰지 않았습니다",
+      "journalPending": "복원할 계정 journal이 남아 있습니다",
+      "forceRestore": "계정 상태 강제 복원",
+      "restoreDone": "계정 상태가 복원되었습니다",
+      "toggleFailed": "로컬 시뮬레이션 전환 실패: {{error}}"
     }
   },
   "cursor": {
