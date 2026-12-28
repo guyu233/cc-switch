@@ -578,6 +578,16 @@ impl CursorGateway {
         self.status().await
     }
 
+    /// 构造后端运行期状态：必须把 CCS 数据库句柄注入，保证本地/官方请求的
+    /// `proxy_request_logs` 记录（`app_type="cursor"`）真实落库。
+    fn runtime_state(&self) -> Result<Arc<AppState>, AppError> {
+        let mut state = AppState::new(self.config())?;
+        if let Some(db) = self.db.clone() {
+            state = state.with_db(db);
+        }
+        Ok(Arc::new(state))
+    }
+
     async fn start_runtime(&self) -> Result<Runtime, AppError> {
         let ca = LocalCa::load_or_create(&self.ca_paths())?;
         if !ca::is_trusted(ca.cert_der()) {
@@ -586,7 +596,7 @@ impl CursorGateway {
                     .into(),
             ));
         }
-        let state = Arc::new(AppState::new(self.config())?);
+        let state = self.runtime_state()?;
         let counters = state.counters.clone();
         super::runtime::spawn_tab_health_probe(state.clone());
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -999,6 +1009,19 @@ mod tests {
             decide_lifecycle(&state(TakeoverStatus::Disabled), false, 0, true, true, true),
             Lifecycle::Restored
         );
+    }
+
+    #[test]
+    fn runtime_state_carries_database_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = CursorGateway::with_db(
+            dir.path().to_path_buf(),
+            Database::memory().unwrap(),
+        );
+        let state = gateway.runtime_state().unwrap();
+        assert!(state.db.is_some(), "runtime state must carry the CCS database handle");
+        let gateway_without_db = CursorGateway::new(dir.path().to_path_buf());
+        assert!(gateway_without_db.runtime_state().unwrap().db.is_none());
     }
 
     #[test]
