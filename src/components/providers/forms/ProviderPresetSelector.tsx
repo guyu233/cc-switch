@@ -14,6 +14,7 @@ import type { ClaudeDesktopProviderPreset } from "@/config/claudeDesktopProvider
 import type { OpenCodeProviderPreset } from "@/config/opencodeProviderPresets";
 import type { OpenClawProviderPreset } from "@/config/openclawProviderPresets";
 import type { HermesProviderPreset } from "@/config/hermesProviderPresets";
+import type { CursorProviderPreset } from "@/config/cursorProviderPresets";
 import type { McodeProviderPreset } from "@/config/mcodeProviderPresets";
 import type { KimiProviderPreset } from "@/config/kimiProviderPresets";
 import type { CopilotProviderPreset } from "@/config/copilotProviderPresets";
@@ -77,6 +78,7 @@ export type AnyPreset =
   | OpenCodeProviderPreset
   | OpenClawProviderPreset
   | HermesProviderPreset
+  | CursorProviderPreset
   | PiProviderPreset
   | McodeProviderPreset
   | KimiProviderPreset

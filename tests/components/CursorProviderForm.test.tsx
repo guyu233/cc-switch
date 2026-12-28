@@ -1,9 +1,39 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CursorProviderForm } from "@/components/providers/forms/CursorProviderForm";
 import { createTestQueryClient } from "../utils/testQueryClient";
+
+vi.mock("@/components/JsonEditor", () => ({
+  default: ({
+    id,
+    value,
+    onChange,
+    ariaLabel,
+  }: {
+    id?: string;
+    value: string;
+    onChange: (value: string) => void;
+    ariaLabel?: string;
+  }) => (
+    <textarea
+      id={id}
+      aria-label={ariaLabel ?? "provider.configJson"}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView ??= vi.fn();
+  window.matchMedia ??= vi.fn().mockReturnValue({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+});
 
 function setup(
   onSubmit = vi.fn(),
@@ -24,6 +54,15 @@ function setup(
     </QueryClientProvider>,
   );
   return onSubmit;
+}
+
+async function pickOption(
+  user: ReturnType<typeof userEvent.setup>,
+  comboboxName: string,
+  optionName: string,
+) {
+  await user.click(screen.getByRole("combobox", { name: comboboxName }));
+  await user.click(await screen.findByRole("option", { name: optionName }));
 }
 
 describe("CursorProviderForm", () => {
@@ -68,6 +107,45 @@ describe("CursorProviderForm", () => {
         },
       ],
     });
+  });
+
+  it("fills from a Cursor provider preset like OpenCode/Pi/Hermes add flow", async () => {
+    const user = userEvent.setup();
+    const onSubmit = setup();
+
+    await user.click(screen.getByRole("button", { name: /OpenAI API/ }));
+
+    expect(screen.getByLabelText("provider.name")).toHaveValue("OpenAI API");
+    expect(screen.getByLabelText("cursor.gateway.form.baseUrl")).toHaveValue(
+      "https://api.openai.com/v1",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "cursor.gateway.form.protocol" }),
+    ).toHaveTextContent("cursor.gateway.form.protocolOptions.openai_responses");
+    expect(screen.getAllByLabelText("cursor.gateway.form.modelId")).toHaveLength(3);
+
+    await user.type(screen.getByLabelText("API Key"), "sk-openai");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const payload = JSON.parse(onSubmit.mock.calls[0][0].settingsConfig);
+    expect(payload).toMatchObject({
+      schemaVersion: 2,
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-openai",
+      protocol: "openai_responses",
+      fullUrl: false,
+      enabled: true,
+      preset: "cc-switch-openai-api",
+    });
+    expect(payload.models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "gpt-6.2-sol",
+          upstreamModel: "gpt-6.2-sol",
+        }),
+      ]),
+    );
+    expect(onSubmit.mock.calls[0][0].presetCategory).toBe("cn_official");
   });
 
   it("blocks submit until baseUrl, apiKey and at least one complete model are filled", async () => {
@@ -157,9 +235,10 @@ describe("CursorProviderForm", () => {
     const notes = screen.getByLabelText("cursor.gateway.form.notes");
     await user.clear(notes);
     await user.type(notes, "new note");
-    await user.selectOptions(
-      screen.getByLabelText("cursor.gateway.form.reasoningEffort"),
-      "high",
+    await pickOption(
+      user,
+      "cursor.gateway.form.reasoningEffort",
+      "cursor.gateway.form.reasoningOptions.high",
     );
     await user.type(
       screen.getByLabelText("cursor.gateway.form.contextWindow"),
@@ -169,17 +248,20 @@ describe("CursorProviderForm", () => {
       screen.getByLabelText("cursor.gateway.form.maxOutputTokens"),
       "8192",
     );
-    await user.selectOptions(
-      screen.getByLabelText("cursor.gateway.form.cap.images"),
-      "false",
+    await pickOption(
+      user,
+      "cursor.gateway.form.cap.images",
+      "cursor.gateway.form.unsupported",
     );
-    await user.selectOptions(
-      screen.getByLabelText("cursor.gateway.form.cap.thinking"),
-      "true",
+    await pickOption(
+      user,
+      "cursor.gateway.form.cap.thinking",
+      "cursor.gateway.form.supported",
     );
-    await user.selectOptions(
-      screen.getByLabelText("cursor.gateway.form.cap.tools"),
-      "false",
+    await pickOption(
+      user,
+      "cursor.gateway.form.cap.tools",
+      "cursor.gateway.form.unsupported",
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -227,14 +309,13 @@ describe("CursorProviderForm", () => {
       screen.getByLabelText("cursor.gateway.form.upstreamModel"),
       "up-1",
     );
-    await user.click(
-      screen.getByRole("button", {
-        name: "cursor.gateway.form.advancedConnection",
-      }),
+    await pickOption(
+      user,
+      "cursor.gateway.form.protocol",
+      "cursor.gateway.form.protocolOptions.openai_responses",
     );
-    await user.selectOptions(
-      screen.getByLabelText("cursor.gateway.form.protocol"),
-      "openai_responses",
+    await user.click(
+      screen.getByRole("button", { name: "providerForm.advancedOptionsToggle" }),
     );
     await user.click(
       screen.getByRole("checkbox", { name: /fullUrl/i }),
@@ -246,5 +327,42 @@ describe("CursorProviderForm", () => {
     expect(payload.protocol).toBe("openai_responses");
     expect(payload.fullUrl).toBe(true);
     expect(payload.schemaVersion).toBe(2);
+  });
+
+  it("edits the settings JSON and blocks invalid JSON like OpenCode/Pi", async () => {
+    const user = userEvent.setup();
+    const onSubmit = setup();
+    await user.type(screen.getByLabelText("provider.name"), "JSON Provider");
+    const editor = screen.getByLabelText("provider.configJson");
+
+    fireEvent.change(editor, { target: { value: "{not-json" } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText("providerForm.configJsonError").length,
+    ).toBeGreaterThan(0);
+
+    const next = {
+      schemaVersion: 2,
+      baseUrl: "https://api.edited.example/v1",
+      apiKey: "sk-edited",
+      protocol: "anthropic_messages",
+      fullUrl: false,
+      enabled: true,
+      unknownTop: { keep: true },
+      models: [
+        {
+          id: "claude-alias",
+          displayName: "Claude Alias",
+          upstreamModel: "claude-real",
+          customField: 7,
+        },
+      ],
+    };
+    fireEvent.change(editor, { target: { value: JSON.stringify(next) } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(onSubmit.mock.calls[0][0].settingsConfig)).toEqual(next);
   });
 });

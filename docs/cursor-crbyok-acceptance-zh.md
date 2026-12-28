@@ -206,3 +206,16 @@
 - 不提供无审批的 shell/终端执行工具：本地工具只开放工作区内 5 个文件工具；MCP 工具经 Cursor 客户端 ExecServer 通道由客户端执行与审批。
 - 不照搬 CRBYOK 的内嵌 prompt 资产/许可证受限内容；系统提示词由 CCS 自写并编译 custom_system_prompt + 项目 rules + 工作区信息。
 - 不将对话/checkpoint/工具正文/原始请求响应体落盘；仅存内存会话与统一用量元数据。
+
+### 8.9 2026-12-28 供应商添加表单对齐 CCS 模板
+
+- 新增 `src/config/cursorProviderPresets.ts`：以 Pi/OpenCode 预设目录为底映射出 106 个 Cursor 预设（厂商、分类、图标、API Key 链接、四协议、模型窗口/推理/图片元数据），并补充 OpenAI API、Anthropic API、Google Gemini 三个官方接口预设。
+- `CursorProviderForm` 重写为与 OpenCode / Pi / Hermes / DSH 同层的 CCS 表单：
+  - 第 1 层：`ProviderPresetSelector` 两步选择器（搜索 + 分类 + 两列预设），选中后在表单顶部保留预设条，可随时「更换」；
+  - 第 2 层：`BasicFormFields` 基础信息；
+  - 第 3 层：协议 `Select` → `ApiKeySection`（含获取 Key 链接/推广位）→ `EndpointField` Base URL；
+  - 第 4 层：模型列表（拉取模型/添加模型、折叠箭头行、`FetchedModelPicker` + 行内 `ModelDropdown`、`TokenLimitInput`、能力三态选择）；
+  - 第 5 层：`Collapsible` 高级选项（完整接口地址开关）；
+  - 第 6 层：底部可编辑、带 JSON 校验的配置编辑器；非法 JSON 时禁用结构化字段并拦截保存，保留未知字段与模型原始字段。
+- 移除旧 `advancedConnection` 折叠及原始 i18n key；修复界面显示 `cursor.gateway.form.advancedConnection` 的问题。
+- 新增 `CursorAddProviderDialog.test.tsx`，验证新增 Cursor 供应商先出现共享预设选择器，选中 OpenAI API 后进入带预设条的表单并提交；`CursorProviderForm.test.tsx` 扩展为 7 个用例。前端 `pnpm typecheck` 通过，Cursor 四组组件测试 **17 passed**。
