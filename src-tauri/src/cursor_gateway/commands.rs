@@ -55,10 +55,10 @@ pub fn cursor_gateway_install_ca(
 }
 
 #[tauri::command]
-pub fn cursor_gateway_regenerate_ca(
+pub async fn cursor_gateway_regenerate_ca(
     state: State<'_, CursorGatewayState>,
 ) -> Result<(), String> {
-    state.0.regenerate_ca().map_err(err)
+    state.0.regenerate_ca().await.map_err(err)
 }
 
 #[tauri::command]

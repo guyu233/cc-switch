@@ -5480,7 +5480,7 @@
       "reinstallTitle": "로컬 CA를 다시 설치할까요?",
       "reinstallDescription": "기본적으로 기존 로컬 CA 인증서를 유지하고 시스템 신뢰를 다시 설치합니다. 인증서 파일이 없거나 손상된 경우 자동으로 다시 생성됩니다.",
       "regenerateOption": "새 인증서 다시 생성(CA 키 교체, 완료 후 Cursor 재시작 필요)",
-      "regenerateWhileRunning": "로컬 프록시 실행 중에는 CA 키를 교체할 수 없습니다. 먼저 로컬 프록시를 중지하세요.",
+      "regenerateWhileRunning": "다시 생성하면 로컬 프록시가 잠시 중지되었다가 다시 시작됩니다. 완료 후 새 인증서를 적용하려면 Cursor를 재시작하세요.",
       "reinstallConfirm": "다시 설치",
       "regenerateConfirm": "다시 생성 및 설치",
       "regenerated": "로컬 CA를 다시 생성하고 신뢰했습니다. 새 인증서를 적용하려면 Cursor를 재시작하세요.",

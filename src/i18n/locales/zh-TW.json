@@ -5480,7 +5480,7 @@
       "reinstallTitle": "重新安裝本機 CA？",
       "reinstallDescription": "預設保留現有本機 CA 憑證並重新安裝系統信任；若憑證檔案缺失或已損壞，將自動重新產生。",
       "regenerateOption": "重新產生新憑證（輪換 CA 金鑰，完成後需重啟 Cursor）",
-      "regenerateWhileRunning": "接管進行中不能輪換 CA 金鑰，請先關閉接管。",
+      "regenerateWhileRunning": "重新產生會短暫停止並重啟本機代理，完成後需重啟 Cursor 使新憑證生效。",
       "reinstallConfirm": "重新安裝",
       "regenerateConfirm": "重新產生並安裝",
       "regenerated": "本機 CA 已重新產生並安裝信任，請重啟 Cursor 使新憑證生效。",

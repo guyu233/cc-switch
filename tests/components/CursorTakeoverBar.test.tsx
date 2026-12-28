@@ -160,7 +160,7 @@ it("can regenerate a new CA from the topbar when takeover is stopped", async () 
   );
 });
 
-it("blocks regenerating the CA while takeover is running", async () => {
+it("regenerates the CA while takeover is running and warns about the proxy restart", async () => {
   renderBar({
     ...baseStatus,
     settings: "applied",
@@ -171,8 +171,18 @@ it("blocks regenerating the CA while takeover is running", async () => {
   const checkbox = await screen.findByTestId(
     "cursor-topbar-regenerate-ca-checkbox",
   );
-  expect(checkbox).toBeDisabled();
+  expect(checkbox).not.toBeDisabled();
+  expect(
+    screen.queryByText("cursorGateway.ca.regenerateWhileRunning"),
+  ).not.toBeInTheDocument();
+  await userEvent.click(checkbox);
   expect(
     screen.getByText("cursorGateway.ca.regenerateWhileRunning"),
   ).toBeInTheDocument();
+  await userEvent.click(await screen.findByTestId("cursor-topbar-ca-confirm"));
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
+      "cursor_gateway_regenerate_ca",
+    ),
+  );
 });

@@ -185,13 +185,13 @@ export function CursorTakeoverBar() {
             <Checkbox
               className="mt-0.5"
               checked={shouldRegenerate}
-              disabled={caBusy || Boolean(status?.proxyRunning)}
+              disabled={caBusy}
               data-testid="cursor-topbar-regenerate-ca-checkbox"
               onCheckedChange={setShouldRegenerate}
             />
             <span>{t("cursorGateway.ca.regenerateOption")}</span>
           </label>
-          {status?.proxyRunning && (
+          {status?.proxyRunning && shouldRegenerate && (
             <p className="text-xs text-fg-3">
               {t("cursorGateway.ca.regenerateWhileRunning")}
             </p>
@@ -206,7 +206,7 @@ export function CursorTakeoverBar() {
             </Button>
             <Button
               variant="solid"
-              disabled={caBusy || (shouldRegenerate && Boolean(status?.proxyRunning))}
+              disabled={caBusy}
               data-testid="cursor-topbar-ca-confirm"
               onClick={() => {
                 const action = shouldRegenerate ? regenerateCa : installCa;

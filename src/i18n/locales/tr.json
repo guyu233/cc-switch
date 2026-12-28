@@ -5480,7 +5480,7 @@
       "reinstallTitle": "Yerel CA yeniden yüklensin mi?",
       "reinstallDescription": "Varsayılan olarak mevcut yerel CA sertifikasını korur ve sistem güvenini yeniden yükler; sertifika dosyası eksik veya bozuksa otomatik olarak yeniden oluşturulur.",
       "regenerateOption": "Yeni sertifika yeniden oluştur (CA anahtarını döndürür; tamamlandıktan sonra Cursor'ı yeniden başlatın)",
-      "regenerateWhileRunning": "Yerel proxy çalışırken CA anahtarı döndürülemez. Önce yerel proxy'i durdurun.",
+      "regenerateWhileRunning": "Yeniden oluşturma yerel proxy'i kısa süre durdurup yeniden başlatır; yeni sertifikanın etkin olması için işlem sonrasında Cursor'ı yeniden başlatın.",
       "reinstallConfirm": "Yeniden yükle",
       "regenerateConfirm": "Yeniden oluştur ve yükle",
       "regenerated": "Yerel CA yeniden oluşturuldu ve güvenildi. Yeni sertifikanın etkin olması için Cursor'ı yeniden başlatın.",

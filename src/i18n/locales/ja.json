@@ -5480,7 +5480,7 @@
       "reinstallTitle": "ローカル CA を再インストールしますか？",
       "reinstallDescription": "既定では既存のローカル CA 証明書を保持してシステム信頼を再インストールします。証明書ファイルが見つからないか破損している場合は自動的に再生成されます。",
       "regenerateOption": "新しい証明書を再生成（CA キーをローテーション。完了後 Cursor の再起動が必要）",
-      "regenerateWhileRunning": "ローカルプロキシの実行中は CA キーをローテーションできません。先にローカルプロキシを停止してください。",
+      "regenerateWhileRunning": "再生成するとローカルプロキシが一時停止して再起動されます。完了後、新しい証明書を有効にするには Cursor を再起動してください。",
       "reinstallConfirm": "再インストール",
       "regenerateConfirm": "再生成してインストール",
       "regenerated": "ローカル CA を再生成して信頼しました。新しい証明書を有効にするには Cursor を再起動してください。",

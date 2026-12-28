@@ -5480,7 +5480,7 @@
       "reinstallTitle": "Lokale CA neu installieren?",
       "reinstallDescription": "Behält standardmäßig das vorhandene lokale CA-Zertifikat und installiert das Systemvertrauen neu; fehlt die Zertifikatsdatei oder ist sie beschädigt, wird sie automatisch neu erzeugt.",
       "regenerateOption": "Neues Zertifikat erzeugen (rotiert den CA-Schlüssel; danach Cursor neu starten)",
-      "regenerateWhileRunning": "Während der Übernahme kann der CA-Schlüssel nicht rotiert werden. Beende zuerst die Übernahme.",
+      "regenerateWhileRunning": "Beim Neu-Erzeugen wird der lokale Proxy kurz gestoppt und neu gestartet; starte danach Cursor neu, damit das neue Zertifikat wirksam wird.",
       "reinstallConfirm": "Neu installieren",
       "regenerateConfirm": "Neu erzeugen und installieren",
       "regenerated": "Lokale CA neu erzeugt und vertraut. Starte Cursor neu, damit das neue Zertifikat wirksam wird.",

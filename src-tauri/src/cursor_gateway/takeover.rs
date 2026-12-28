@@ -494,12 +494,17 @@ impl CursorGateway {
         Ok(())
     }
 
-    /// 轮换根证书：拒绝在接管运行中执行，删除旧证书信任后安装新证书信任。
-    pub fn regenerate_ca(&self) -> Result<(), AppError> {
-        if self.runtime_is_running() {
-            return Err(AppError::Config(
-                "请先恢复直连并关闭接管，再重新生成根证书".into(),
-            ));
+    /// 轮换根证书：接管运行中时先停止运行时，删除旧证书信任并安装新证书信任，
+    /// 成功后按原接管状态重新启动本地代理（对齐 CRBYOK 的 reinstall_ca）。
+    pub async fn regenerate_ca(&self) -> Result<(), AppError> {
+        let mut runtime = self.runtime.lock().await;
+        let was_running = runtime
+            .as_ref()
+            .is_some_and(|active| active.proxy.is_running());
+        if was_running {
+            if let Some(active) = runtime.take() {
+                active.shutdown().await;
+            }
         }
         let old_cert = ca::load_existing(&self.ca_paths())?
             .map(|ca| ca.cert_der().to_vec());
@@ -509,7 +514,12 @@ impl CursorGateway {
                 log::warn!("Cursor gateway CA: failed to remove old root trust: {error}");
             }
         }
-        ca::install_trust(ca.cert_der())
+        ca::install_trust(ca.cert_der())?;
+        if was_running {
+            let started = self.start_runtime().await?;
+            *runtime = Some(started);
+        }
+        Ok(())
     }
 
     pub fn export_ca(&self) -> Result<String, AppError> {
