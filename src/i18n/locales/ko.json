@@ -5484,7 +5484,12 @@
       "reinstallConfirm": "다시 설치",
       "regenerateConfirm": "다시 생성 및 설치",
       "regenerated": "로컬 CA를 다시 생성하고 신뢰했습니다. 새 인증서를 적용하려면 Cursor를 재시작하세요.",
-      "regenerateFailed": "CA 다시 생성 실패: {{error}}"
+      "regenerateFailed": "CA 다시 생성 실패: {{error}}",
+      "cardTitle": "로컬 CA 인증서",
+      "httpsTitle": "HTTPS 로컬 프록시 인증서",
+      "httpsDescription": "로컬 HTTPS 프록시에 사용됩니다. 시스템 신뢰를 다시 설치할 수 있으며, 다시 생성하면 CA 키가 교체되고 로컬 프록시가 잠시 재시작됩니다.",
+      "installing": "설치 중…",
+      "checking": "확인 중…"
     },
     "takeover": {
       "title": "Takeover",

@@ -5489,7 +5489,12 @@
       "reinstallConfirm": "重新安装",
       "regenerateConfirm": "重新生成并安装",
       "regenerated": "本地 CA 已重新生成并安装信任，请重启 Cursor 使新证书生效。",
-      "regenerateFailed": "重新生成 CA 失败：{{error}}"
+      "regenerateFailed": "重新生成 CA 失败：{{error}}",
+      "cardTitle": "本地 CA 证书",
+      "httpsTitle": "HTTPS 接管证书",
+      "httpsDescription": "用于本地 HTTPS 接管；可重新安装系统信任，重新生成会轮换 CA 密钥并短暂重启本地代理。",
+      "installing": "正在安装…",
+      "checking": "检查中…"
     },
     "takeover": {
       "title": "本地代理",

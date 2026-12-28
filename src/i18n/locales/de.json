@@ -5484,7 +5484,12 @@
       "reinstallConfirm": "Neu installieren",
       "regenerateConfirm": "Neu erzeugen und installieren",
       "regenerated": "Lokale CA neu erzeugt und vertraut. Starte Cursor neu, damit das neue Zertifikat wirksam wird.",
-      "regenerateFailed": "CA neu erzeugen fehlgeschlagen: {{error}}"
+      "regenerateFailed": "CA neu erzeugen fehlgeschlagen: {{error}}",
+      "cardTitle": "Lokales CA-Zertifikat",
+      "httpsTitle": "HTTPS-Übernahmezertifikat",
+      "httpsDescription": "Für die lokale HTTPS-Übernahme. Systemvertrauen kann neu installiert werden; beim Neu-Erzeugen wird der CA-Schlüssel rotiert und der lokale Proxy kurz neu gestartet.",
+      "installing": "Wird installiert…",
+      "checking": "Wird geprüft…"
     },
     "takeover": {
       "title": "Takeover",

@@ -5484,7 +5484,12 @@
       "reinstallConfirm": "重新安裝",
       "regenerateConfirm": "重新產生並安裝",
       "regenerated": "本機 CA 已重新產生並安裝信任，請重啟 Cursor 使新憑證生效。",
-      "regenerateFailed": "重新產生 CA 失敗：{{error}}"
+      "regenerateFailed": "重新產生 CA 失敗：{{error}}",
+      "cardTitle": "本機 CA 憑證",
+      "httpsTitle": "HTTPS 接管憑證",
+      "httpsDescription": "用於本機 HTTPS 接管；可重新安裝系統信任，重新產生會輪換 CA 金鑰並短暫重啟本機代理。",
+      "installing": "正在安裝…",
+      "checking": "檢查中…"
     },
     "takeover": {
       "title": "接管",

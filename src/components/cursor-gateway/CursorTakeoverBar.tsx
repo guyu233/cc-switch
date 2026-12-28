@@ -126,20 +126,14 @@ export function CursorTakeoverBar() {
 
         </div>
 
-        {status && (
-          <div
-            className="mt-2 flex min-h-8 flex-wrap items-center gap-2 text-xs"
-            data-testid="cursor-topbar-ca-row"
-          >
-            <span
-              className={cn(
-                "font-medium",
-                status.caTrusted ? "text-route-text" : "text-warning-text",
-              )}
-              data-testid="cursor-topbar-ca-state"
-            >
-              {caStateLabel}
-            </span>
+        <div
+          className="mt-3 overflow-hidden rounded-xl border border-border bg-surface"
+          data-testid="cursor-topbar-ca-row"
+        >
+          <header className="flex min-h-10 items-center justify-between gap-3 border-b border-border px-4">
+            <div className="text-sm font-semibold text-fg-1">
+              {t("cursorGateway.ca.cardTitle")}
+            </div>
             <Button
               variant="neutral"
               size="compact"
@@ -162,10 +156,39 @@ export function CursorTakeoverBar() {
                   aria-hidden="true"
                 />
               )}
-              {t("cursorGateway.ca.reinstall")}
+              {caBusy
+                ? t("cursorGateway.ca.installing")
+                : t("cursorGateway.ca.reinstall")}
             </Button>
+          </header>
+          <div className="px-4">
+            <div className="flex min-h-[46px] flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+              <div className="grid min-w-0 gap-1">
+                <strong className="text-sm font-medium text-fg-1">
+                  {t("cursorGateway.ca.httpsTitle")}
+                </strong>
+                <small className="text-xs leading-relaxed text-fg-3">
+                  {t("cursorGateway.ca.httpsDescription")}
+                </small>
+              </div>
+              <div className="inline-flex shrink-0 items-center justify-end gap-2">
+                <span
+                  className={cn(
+                    "whitespace-nowrap text-xs font-medium",
+                    status?.caTrusted
+                      ? "text-route-text"
+                      : "text-warning-text",
+                  )}
+                  data-testid="cursor-topbar-ca-state"
+                >
+                  {status
+                    ? caStateLabel
+                    : t("cursorGateway.ca.checking")}
+                </span>
+              </div>
+            </div>
           </div>
-        )}
+        </div>
       </div>
 
       <Dialog

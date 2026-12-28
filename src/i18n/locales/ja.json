@@ -5484,7 +5484,12 @@
       "reinstallConfirm": "再インストール",
       "regenerateConfirm": "再生成してインストール",
       "regenerated": "ローカル CA を再生成して信頼しました。新しい証明書を有効にするには Cursor を再起動してください。",
-      "regenerateFailed": "CA の再生成に失敗しました：{{error}}"
+      "regenerateFailed": "CA の再生成に失敗しました：{{error}}",
+      "cardTitle": "ローカル CA 証明書",
+      "httpsTitle": "HTTPS テイクオーバー証明書",
+      "httpsDescription": "ローカル HTTPS テイクオーバー用です。システム信頼を再インストールできます。再生成すると CA キーがローテーションされ、ローカルプロキシが一時的に再起動します。",
+      "installing": "インストール中…",
+      "checking": "確認中…"
     },
     "takeover": {
       "title": "Takeover",

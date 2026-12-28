@@ -5484,7 +5484,12 @@
       "reinstallConfirm": "Yeniden yükle",
       "regenerateConfirm": "Yeniden oluştur ve yükle",
       "regenerated": "Yerel CA yeniden oluşturuldu ve güvenildi. Yeni sertifikanın etkin olması için Cursor'ı yeniden başlatın.",
-      "regenerateFailed": "CA yeniden oluşturulamadı: {{error}}"
+      "regenerateFailed": "CA yeniden oluşturulamadı: {{error}}",
+      "cardTitle": "Yerel CA sertifikası",
+      "httpsTitle": "HTTPS yerel proxy sertifikası",
+      "httpsDescription": "Yerel HTTPS proxy için kullanılır. Sistem güvenini yeniden yükleyebilirsiniz; yeniden oluşturma CA anahtarını döndürür ve yerel proxy'i kısa süre yeniden başlatır.",
+      "installing": "Yükleniyor…",
+      "checking": "Denetleniyor…"
     },
     "takeover": {
       "title": "Takeover",

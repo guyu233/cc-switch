@@ -5489,7 +5489,12 @@
       "reinstallConfirm": "Reinstall",
       "regenerateConfirm": "Regenerate and install",
       "regenerated": "Local CA regenerated and trusted. Restart Cursor for the new certificate to take effect.",
-      "regenerateFailed": "Failed to regenerate CA: {{error}}"
+      "regenerateFailed": "Failed to regenerate CA: {{error}}",
+      "cardTitle": "Local CA certificate",
+      "httpsTitle": "HTTPS takeover certificate",
+      "httpsDescription": "Used for local HTTPS takeover. You can reinstall system trust; regenerating rotates the CA key and briefly restarts the local proxy.",
+      "installing": "Installing…",
+      "checking": "Checking…"
     },
     "takeover": {
       "title": "Local proxy",

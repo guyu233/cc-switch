@@ -105,9 +105,17 @@ it("confirms before stopping an active takeover", async () => {
 
 it("shows CA state under the takeover button and reinstalls the existing CA", async () => {
   renderBar(baseStatus);
-  expect(
-    await screen.findByTestId("cursor-topbar-ca-state"),
-  ).toHaveTextContent("cursorGateway.status.caTrusted");
+  await waitFor(() =>
+    expect(screen.getByTestId("cursor-topbar-ca-state")).toHaveTextContent(
+      "cursorGateway.status.caTrusted",
+    ),
+  );
+  expect(screen.getByTestId("cursor-topbar-ca-row")).toHaveTextContent(
+    "cursorGateway.ca.cardTitle",
+  );
+  expect(screen.getByTestId("cursor-topbar-ca-row")).toHaveTextContent(
+    "cursorGateway.ca.httpsTitle",
+  );
   const reinstall = await screen.findByTestId("cursor-topbar-reinstall-ca");
   expect(reinstall).toHaveTextContent("cursorGateway.ca.reinstall");
 
@@ -131,9 +139,11 @@ it("can regenerate a new CA from the topbar when takeover is stopped", async () 
     caExists: false,
     caTrusted: false,
   });
-  expect(
-    await screen.findByTestId("cursor-topbar-ca-state"),
-  ).toHaveTextContent("cursorGateway.status.caMissing");
+  await waitFor(() =>
+    expect(screen.getByTestId("cursor-topbar-ca-state")).toHaveTextContent(
+      "cursorGateway.status.caMissing",
+    ),
+  );
 
   const toggle = await screen.findByRole("switch", {
     name: "cursorGateway.topbar.label",
