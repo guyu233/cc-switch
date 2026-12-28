@@ -2176,6 +2176,11 @@ async fn forward_impl(
         .map(|value| value.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
     let url = upstream_url_for(state, &parts.headers, &path)?;
+    let is_websocket_upgrade = parts
+        .headers
+        .get(header::UPGRADE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
     let headers = clean_request_headers(&parts.headers, false);
     let upstream = state
         .http
@@ -2186,6 +2191,9 @@ async fn forward_impl(
         .await
         .map_err(|error| AppError::Config(format!("Cursor upstream request failed: {error}")))?;
     let status = upstream.status();
+    if status == StatusCode::NOT_FOUND && is_websocket_upgrade {
+        state.counters.record_ws_404();
+    }
     let mut response_headers = upstream.headers().clone();
     remove_hop_by_hop(&mut response_headers);
     let stream = upstream
@@ -3242,6 +3250,39 @@ mod tests {
             Some("identity")
         );
         gateway.abort();
+    }
+
+    #[tokio::test]
+    async fn websocket_upgrade_404_from_upstream_increments_diagnostic_counter() {
+        let mock = MockUpstream::start(StatusCode::NOT_FOUND, "text/plain", "not found").await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().join("cursor-gateway/catalog.json"));
+        store.save(&GatewayConfig::default()).unwrap();
+        let state = Arc::new(
+            AppState::new(store)
+                .unwrap()
+                .with_test_upstream(mock.base.clone()),
+        );
+        let mut request = Request::builder()
+            .method("GET")
+            .uri("/agent/v1/run")
+            .header(header::UPGRADE, "websocket")
+            .header(header::CONNECTION, "Upgrade")
+            .body(Body::empty())
+            .unwrap();
+        // 404 响应在 forward_response 透传路径上应被计数，且不改变响应本身。
+        let response = forward_response(&state, request).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(state.counters.snapshot().ws_404_responses, 1);
+        // 非 WebSocket 的普通 404 不能污染该计数。
+        request = Request::builder()
+            .method("GET")
+            .uri("/agent/v1/run")
+            .body(Body::empty())
+            .unwrap();
+        let response = forward_response(&state, request).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(state.counters.snapshot().ws_404_responses, 1);
     }
 
     #[tokio::test]
