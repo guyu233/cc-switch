@@ -539,13 +539,45 @@ fn model_parameter_definitions(
     definitions
 }
 
+/// 转义展示名里的 HTML 特殊字符，避免供应商名破坏 Cursor 的富文本渲染。
+fn escape_html(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// 设置 → 可用模型列表展示名：复用 Cursor 模型选择器的蓝色渠道徽章视觉样式，
+/// 在经典 IDE 与 Beta Agents Window 的 Markdown/HTML 名称渲染器中统一呈现来源；
+/// 选择器与输入框分别读取 `variants[].display_name` 与 `inputbox_short_model_name`，
+/// 不在此字段名后追加 `(供应商)`。
+fn settings_display_name(display_name: &str, provider_label: &str) -> String {
+    let badge = provider_label.trim();
+    if badge.is_empty() {
+        return display_name.to_owned();
+    }
+    let name = escape_html(display_name);
+    let badge = escape_html(badge);
+    format!(
+        "{name} <span style=\"display: inline-flex; align-items: center; vertical-align: middle; margin-left: 6px; padding: 1px var(--cursor-spacing-0-75, 4px); border-radius: var(--cursor-radius-xs, 4px); font-size: 10px; line-height: 11px; font-weight: var(--cursor-font-weight-medium, 500); letter-spacing: 0.12px; text-transform: uppercase; background-color: var(--cursor-bg-accent-secondary, color-mix(in srgb, var(--cursor-accent, #3b82f6) 24%, transparent)); color: var(--cursor-text-accent-primary, var(--cursor-accent, #2563eb));\">{badge}</span>"
+    )
+}
+
 fn model_variants(
     model: &ModelConfig,
     provider: &ProviderConfig,
     contexts: &[(String, String)],
     thinking: bool,
 ) -> Vec<agent::ModelVariantConfig> {
-    let base_name = format!("{} · {}", model.display(), provider.name);
+    let base_name = model.display().to_string();
     let efforts: Vec<Option<(&str, &str)>> = if thinking {
         MODEL_EFFORTS.iter().map(|effort| Some(*effort)).collect()
     } else {
@@ -565,12 +597,14 @@ fn model_variants(
                 if fast {
                     suffix.push("Fast".into());
                 }
-                let suffix_text = if suffix.is_empty() {
-                    String::new()
+                let suffix_text = suffix.join(" ");
+                let display_name = if suffix_text.is_empty() {
+                    base_name.clone()
                 } else {
-                    format!(" · {}", suffix.join(" · "))
+                    format!(
+                        "{base_name} <span style=\"color: var(--cursor-text-tertiary);\">{suffix_text}</span>"
+                    )
                 };
-                let display_name = format!("{base_name}{suffix_text}");
                 let is_default = context == DEFAULT_CONTEXT
                     && !fast
                     && (*effort).is_none_or(|(value, _)| value == "high");
@@ -679,7 +713,7 @@ fn available_addition(config: &GatewayConfig) -> Vec<u8> {
                 .context_window
                 .or(Some(200_000))
                 .map(|value| value.min(i32::MAX as u64) as i32),
-            client_display_name: Some(format!("{} ({})", model.display(), provider.name)),
+            client_display_name: Some(settings_display_name(model.display(), &provider.name)),
             tooltip_data_for_max_mode: Some(agent::TooltipData {
                 markdown_content: Some(format!(
                     "{} · {} via CC Switch",
@@ -2314,6 +2348,15 @@ mod tests {
     }
 
     #[test]
+    fn settings_display_name_escapes_html_and_omits_empty_badge() {
+        assert_eq!(settings_display_name("Plain Model", "   "), "Plain Model");
+        let rendered = settings_display_name("A < B", "X & \"Y\"");
+        assert!(rendered.starts_with("A &lt; B <span "));
+        assert!(rendered.contains(">X &amp; &quot;Y&quot;</span>"));
+        assert!(!rendered.contains("(X"));
+    }
+
+    #[test]
     fn model_additions_encode_as_expected() {
         let mut config = GatewayConfig::default();
         config.providers.push(ProviderConfig {
@@ -2329,10 +2372,21 @@ mod tests {
         let addition =
             agent::AvailableModelsAddition::decode(available_addition(&config).as_slice()).unwrap();
         assert_eq!(addition.model_names, ["ccswitch-mock"]);
-        assert_eq!(
-            addition.models[0].client_display_name.as_deref(),
-            Some("Mock Model (Mock)")
-        );
+        let client_display_name = addition.models[0]
+            .client_display_name
+            .as_deref()
+            .expect("client display name");
+        assert!(client_display_name.starts_with("Mock Model <span "));
+        assert!(client_display_name.contains(">Mock</span>"));
+        assert!(!client_display_name.contains("(Mock)"));
+        assert!(!addition.models[0].variants.is_empty());
+        for variant in &addition.models[0].variants {
+            assert!(!variant.display_name.contains("Mock Model · Mock"));
+            assert!(!variant.display_name.contains("(Mock)"));
+            assert!(variant.display_name.starts_with("Mock Model"));
+        }
+        assert_eq!(addition.models[0].model_picker_badges[0].label, "Mock");
+        assert_eq!(addition.models[0].inputbox_short_model_name.as_deref(), Some("Mock Model"));
         // 能力未知时不下结论（None），不伪装成支持。
         assert_eq!(addition.models[0].supports_images, None);
         assert_eq!(addition.models[0].supports_thinking, None);
