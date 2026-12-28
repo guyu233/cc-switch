@@ -153,7 +153,12 @@ pub async fn dispatch(state: &AppState, request: Request<Body>) -> Response {
             );
             response
         }
-        _ => forward_response(state, request).await,
+        _ => {
+            if state.account_enabled() {
+                return super::server::account_intercept(state, request).await;
+            }
+            forward_response(state, request).await
+        }
     }
 }
 

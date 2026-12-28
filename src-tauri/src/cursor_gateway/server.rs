@@ -70,6 +70,9 @@ pub struct AppState {
     /// 仅测试注入：给出时凭据只从这个表读取，不碰进程级内存凭据表，
     /// 避免并行测试互相覆盖凭据造成偶发失败。生产路径保持 `None`。
     pub injected_credentials: Option<HashMap<String, String>>,
+    /// 仅测试注入：把上游请求改写到一个本地 mock HTTP 上游（保留方法/路径/头/体）。
+    #[cfg(test)]
+    pub(crate) test_upstream: Option<String>,
 }
 
 impl AppState {
@@ -101,6 +104,8 @@ impl AppState {
             sessions: Arc::new(super::session::SessionStore::default()),
             molten_calls: Arc::new(super::molten::MoltenCallRegistry::new()),
             injected_credentials: None,
+            #[cfg(test)]
+            test_upstream: None,
         })
     }
 
@@ -109,7 +114,13 @@ impl AppState {
         self
     }
 
-    fn account_enabled(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn with_test_upstream(mut self, base: impl Into<String>) -> Self {
+        self.test_upstream = Some(base.into());
+        self
+    }
+
+    pub(crate) fn account_enabled(&self) -> bool {
         super::account::is_enabled(&self.data_dir)
     }
 
@@ -1317,15 +1328,10 @@ async fn dispatch_fallback(
 ) -> Response<Body> {
     super::runtime::dispatch(&state, request).await
 }
-async fn forward(State(state): State<Arc<AppState>>, request: Request<Body>) -> Response<Body> {
-    if state.account_enabled() {
-        return account_intercept(&state, request).await;
-    }
-    forward_response(&state, request).await
-}
-
 /// Q11(B) 账号/用量/Stripe 响应层拦截。仅开关开启时进入；其余请求原样透传。
-async fn account_intercept(state: &AppState, request: Request<Body>) -> Response<Body> {
+/// 唯一入口是 `runtime::dispatch()` 的 fallback 分支；这里只按接口条件返回本地响应，
+/// 未命中的请求继续走同一条 `forward_response`。
+pub(crate) async fn account_intercept(state: &AppState, request: Request<Body>) -> Response<Body> {
     let path = request.uri().path().to_string();
     let method = request.method().clone();
     if method == axum::http::Method::POST {
@@ -1429,6 +1435,19 @@ fn upstream_url(headers: &HeaderMap, path: &str) -> Result<String, AppError> {
     }
 }
 
+fn upstream_url_for(
+    state: &AppState,
+    headers: &HeaderMap,
+    path: &str,
+) -> Result<String, AppError> {
+    #[cfg(test)]
+    if let Some(base) = state.test_upstream.as_deref() {
+        return Ok(format!("{}{}", base.trim_end_matches('/'), path));
+    }
+    let _ = state;
+    upstream_url(headers, path)
+}
+
 fn path_without_query(path: &str) -> &str {
     path.split('?').next().unwrap_or("/")
 }
@@ -1491,7 +1510,7 @@ async fn forward_impl(
         .path_and_query()
         .map(|value| value.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
-    let url = upstream_url(&parts.headers, &path)?;
+    let url = upstream_url_for(state, &parts.headers, &path)?;
     let headers = clean_request_headers(&parts.headers, false);
     let upstream = state
         .http
@@ -1523,7 +1542,7 @@ async fn forward_buffered(
         .path_and_query()
         .map(|value| value.as_str().to_string())
         .unwrap_or_else(|| "/".to_string());
-    let url = upstream_url(&parts.headers, &path)?;
+    let url = upstream_url_for(state, &parts.headers, &path)?;
     let headers = clean_request_headers(&parts.headers, true);
     let upstream = state
         .http
@@ -1803,5 +1822,461 @@ mod tests {
         assert_eq!(record.upstream_model.as_deref(), Some("mock-upstream"));
         assert_eq!(record.result, "ok");
         assert_eq!(record.input_tokens, Some(5));
+    }
+
+    // ---- F1：账号/用量/Stripe 响应层接入真实 fallback 分发链 ----
+
+    #[derive(Clone)]
+    struct MockUpstreamState {
+        response: Arc<Mutex<MockUpstreamResponse>>,
+        requests: Arc<Mutex<Vec<MockUpstreamRequest>>>,
+    }
+
+    #[derive(Clone)]
+    struct MockUpstreamResponse {
+        status: StatusCode,
+        content_type: String,
+        body: Vec<u8>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct MockUpstreamRequest {
+        method: String,
+        path: String,
+        authorization: Option<String>,
+    }
+
+    struct MockUpstream {
+        base: String,
+        state: MockUpstreamState,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl MockUpstream {
+        async fn start(status: StatusCode, content_type: &str, body: impl Into<Vec<u8>>) -> Self {
+            async fn handler(
+                State(mock): State<MockUpstreamState>,
+                request: Request<Body>,
+            ) -> Response<Body> {
+                let method = request.method().as_str().to_string();
+                let path = request
+                    .uri()
+                    .path_and_query()
+                    .map(|value| value.as_str().to_string())
+                    .unwrap_or_default();
+                let authorization = request
+                    .headers()
+                    .get(header::AUTHORIZATION)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_string);
+                let _ = axum::body::to_bytes(request.into_body(), usize::MAX).await;
+                mock.requests.lock().unwrap().push(MockUpstreamRequest {
+                    method,
+                    path,
+                    authorization,
+                });
+                let spec = mock.response.lock().unwrap().clone();
+                let mut response = Response::new(Body::from(spec.body));
+                *response.status_mut() = spec.status;
+                response.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_str(&spec.content_type)
+                        .unwrap_or(HeaderValue::from_static("application/json")),
+                );
+                response
+            }
+
+            let state = MockUpstreamState {
+                response: Arc::new(Mutex::new(MockUpstreamResponse {
+                    status,
+                    content_type: content_type.to_string(),
+                    body: body.into(),
+                })),
+                requests: Arc::new(Mutex::new(Vec::new())),
+            };
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let app = Router::new()
+                .fallback(handler)
+                .with_state(state.clone());
+            let task = tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            Self {
+                base: format!("http://{addr}"),
+                state,
+                task,
+            }
+        }
+
+        fn set(&self, status: StatusCode, content_type: &str, body: impl Into<Vec<u8>>) {
+            *self.state.response.lock().unwrap() = MockUpstreamResponse {
+                status,
+                content_type: content_type.to_string(),
+                body: body.into(),
+            };
+        }
+
+        fn requests(&self) -> Vec<MockUpstreamRequest> {
+            self.state.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for MockUpstream {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    fn account_state(dir: &std::path::Path, upstream: &str, enabled: bool) -> Arc<AppState> {
+        let store = ConfigStore::new(dir.join("cursor-gateway/catalog.json"));
+        store.save(&GatewayConfig::default()).unwrap();
+        super::super::account::set_enabled(dir, enabled).unwrap();
+        let state = AppState::new(store)
+            .unwrap()
+            .with_test_upstream(upstream)
+            .with_db(Database::memory().unwrap());
+        Arc::new(state)
+    }
+
+    async fn start_gateway(state: Arc<AppState>) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, router(state)).await;
+        });
+        (format!("http://{addr}"), task)
+    }
+
+    fn no_proxy_client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    fn proxy_log_count(state: &AppState) -> i64 {
+        let db = state.db.as_ref().expect("test db");
+        let conn = db.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
+    async fn post_rpc(
+        http: &reqwest::Client,
+        base: &str,
+        path: &str,
+        token: &str,
+    ) -> reqwest::Response {
+        http.post(format!("{base}{path}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::ORIGIN, "https://cursor.com")
+            .body(Vec::<u8>::new())
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn get_stripe(
+        http: &reqwest::Client,
+        base: &str,
+        path: &str,
+        token: &str,
+    ) -> reqwest::Response {
+        http.get(format!("{base}{path}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::ORIGIN, "https://cursor.com")
+            .send()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn account_intercept_is_reachable_from_fallback() {
+        let mock = MockUpstream::start(
+            StatusCode::OK,
+            "application/json",
+            br#"{"membershipType":"ultra"}"#.to_vec(),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = account_state(dir.path(), &mock.base, true);
+        let (base, gateway) = start_gateway(state.clone()).await;
+        let http = no_proxy_client();
+        let response = get_stripe(&http, &base, "/auth/full_stripe_profile", "real-pro-token")
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.bytes().await.unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("\"membershipType\":\"ultra\""));
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].path, "/auth/full_stripe_profile");
+        assert_eq!(requests[0].method, "GET");
+        gateway.abort();
+    }
+
+    #[tokio::test]
+    async fn account_intercept_disabled_passes_every_account_surface_through() {
+        let mock = MockUpstream::start(
+            StatusCode::OK,
+            "application/json",
+            br#"{"membershipType":"free","source":"upstream"}"#.to_vec(),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = account_state(dir.path(), &mock.base, false);
+        let (base, gateway) = start_gateway(state.clone()).await;
+        let http = no_proxy_client();
+        let local = super::super::account::local_token();
+
+        for (path, token) in [
+            ("/auth/full_stripe_profile", "real-free-token"),
+            ("/auth/stripe_profile", local.as_str()),
+            ("/aiserver.v1.AuthService/GetEmail", local.as_str()),
+            (
+                "/coder.v1.DashboardService/GetCurrentPeriodUsage",
+                "real-free-token",
+            ),
+        ] {
+            let response = if path.ends_with("stripe_profile") {
+                get_stripe(&http, &base, path, token).await
+            } else {
+                post_rpc(&http, &base, path, token).await
+            };
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = response.bytes().await.unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains("\"source\":\"upstream\""));
+        }
+
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[0].authorization.as_deref(), Some("Bearer real-free-token"));
+        assert_eq!(
+            requests[1].authorization.as_deref(),
+            Some(format!("Bearer {local}").as_str())
+        );
+        assert_eq!(proxy_log_count(&state), 0);
+        gateway.abort();
+    }
+
+    #[tokio::test]
+    async fn account_intercept_local_token_returns_local_ultra_for_all_rpc_and_stripe() {
+        let mock = MockUpstream::start(
+            StatusCode::OK,
+            "application/json",
+            b"upstream-should-not-be-called".to_vec(),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = account_state(dir.path(), &mock.base, true);
+        let (base, gateway) = start_gateway(state.clone()).await;
+        let http = no_proxy_client();
+        let local = super::super::account::local_token();
+
+        let rpc_paths = [
+            "/aiserver.v1.AuthService/GetEmail",
+            "/aiserver.v1.AuthService/GetUserMeta",
+            "/coder.v1.DashboardService/GetMe",
+            "/coder.v1.DashboardService/GetTeams",
+            "/coder.v1.DashboardService/GetUserProfile",
+            "/coder.v1.DashboardService/GetCurrentPeriodUsage",
+            "/coder.v1.DashboardService/GetUsageLimitStatusAndActiveGrants",
+        ];
+        let mut email_body = Vec::new();
+        let mut usage_body = Vec::new();
+        for path in rpc_paths {
+            let response = post_rpc(&http, &base, path, &local).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let bytes = response.bytes().await.unwrap();
+            if path.ends_with("/GetEmail") {
+                email_body = bytes.to_vec();
+            } else if path.ends_with("/GetCurrentPeriodUsage") {
+                usage_body = bytes.to_vec();
+            } else if path.ends_with("/GetTeams") {
+                assert!(bytes.is_empty(), "GetTeams should be local empty proto");
+            } else {
+                assert!(!bytes.is_empty(), "{path} should return local proto");
+            }
+        }
+        assert_eq!(
+            email_body,
+            account_response::local_rpc_bytes(RpcKind::GetEmail, Utc::now())
+        );
+        assert!(usage_body
+            .windows(b"Ultra plan active".len())
+            .any(|window| window == b"Ultra plan active"));
+
+        for path in ["/auth/stripe_profile", "/auth/full_stripe_profile"] {
+            let response = get_stripe(&http, &base, path, &local).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).and_then(|v| v.to_str().ok()),
+                Some("https://cursor.com"),
+                "{path} keeps Origin"
+            );
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+                    .and_then(|v| v.to_str().ok()),
+                Some("true")
+            );
+            assert_eq!(
+                response.headers().get(header::VARY).and_then(|v| v.to_str().ok()),
+                Some("Origin")
+            );
+            let json: Value = response.json().await.unwrap();
+            assert_eq!(json["membershipType"], "ultra");
+            assert_eq!(json["subscriptionStatus"], "active");
+            assert_eq!(json["lastPaymentFailed"], false);
+        }
+
+        assert!(mock.requests().is_empty(), "local token must not hit upstream");
+        assert_eq!(proxy_log_count(&state), 0, "fake readings must not enter usage logs");
+        gateway.abort();
+    }
+
+    #[tokio::test]
+    async fn account_intercept_real_free_observes_stripe_then_spoofs_usage_only() {
+        let mock = MockUpstream::start(
+            StatusCode::OK,
+            "application/json",
+            br#"{"membershipType":"free","source":"upstream"}"#.to_vec(),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = account_state(dir.path(), &mock.base, true);
+        let (base, gateway) = start_gateway(state.clone()).await;
+        let http = no_proxy_client();
+        let real = "real-free-token";
+
+        // 未确认 Free 前，用量接口原样透传官方。
+        let response = post_rpc(
+            &http,
+            &base,
+            "/coder.v1.DashboardService/GetCurrentPeriodUsage",
+            real,
+        )
+        .await;
+        assert!(String::from_utf8_lossy(&response.bytes().await.unwrap()).contains("upstream"));
+        assert_eq!(mock.requests().len(), 1);
+
+        // 首次 Stripe：透传一次观察 free，丢弃官方 free 响应并替换为本地 Ultra + CORS。
+        let response = get_stripe(&http, &base, "/auth/full_stripe_profile", real).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).and_then(|v| v.to_str().ok()),
+            Some("https://cursor.com")
+        );
+        let json: Value = response.json().await.unwrap();
+        assert_eq!(json["membershipType"], "ultra");
+        assert_eq!(json["individualMembershipType"], "ultra");
+        assert_eq!(mock.requests().len(), 2);
+        assert_eq!(mock.requests()[1].authorization.as_deref(), Some("Bearer real-free-token"));
+
+        // 5 分钟缓存内：周期用量与限额走本地 Ultra；真实身份接口仍原样透传。
+        for path in [
+            "/coder.v1.DashboardService/GetCurrentPeriodUsage",
+            "/coder.v1.DashboardService/GetUsageLimitStatusAndActiveGrants",
+        ] {
+            let response = post_rpc(&http, &base, path, real).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = response.bytes().await.unwrap();
+            assert!(
+                bytes.windows(b"Ultra plan active".len()).any(|w| w == b"Ultra plan active")
+                    || !bytes.is_empty(),
+                "{path} should be local Ultra"
+            );
+        }
+        assert_eq!(mock.requests().len(), 2, "cached free usage must not hit upstream");
+
+        let response = post_rpc(&http, &base, "/aiserver.v1.AuthService/GetEmail", real).await;
+        assert!(String::from_utf8_lossy(&response.bytes().await.unwrap()).contains("upstream"));
+        assert_eq!(mock.requests().len(), 3, "real identity stays official");
+        assert_eq!(proxy_log_count(&state), 0);
+        gateway.abort();
+    }
+
+    #[tokio::test]
+    async fn account_intercept_real_free_falls_back_on_5xx_but_not_401() {
+        let mock = MockUpstream::start(
+            StatusCode::OK,
+            "application/json",
+            br#"{"membershipType":"free"}"#.to_vec(),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = account_state(dir.path(), &mock.base, true);
+        let (base, gateway) = start_gateway(state.clone()).await;
+        let http = no_proxy_client();
+        let real = "real-free-token";
+
+        let response = get_stripe(&http, &base, "/auth/full_stripe_profile", real).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Value>().await.unwrap()["membershipType"], "ultra");
+
+        mock.set(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "application/json",
+            br#"{"error":"upstream down"}"#.to_vec(),
+        );
+        let before = mock.requests().len();
+        let response = get_stripe(&http, &base, "/auth/full_stripe_profile", real).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Value>().await.unwrap()["membershipType"], "ultra");
+        assert_eq!(mock.requests().len(), before + 1);
+
+        mock.set(
+            StatusCode::UNAUTHORIZED,
+            "application/json",
+            br#"{"error":"unauthorized"}"#.to_vec(),
+        );
+        let response = get_stripe(&http, &base, "/auth/full_stripe_profile", real).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response.bytes().await.unwrap().as_ref(),
+            br#"{"error":"unauthorized"}"#.as_slice()
+        );
+        gateway.abort();
+    }
+
+    #[tokio::test]
+    async fn account_intercept_real_non_free_passes_through_and_clears_cache() {
+        let mock = MockUpstream::start(
+            StatusCode::OK,
+            "application/json",
+            br#"{"membershipType":"free"}"#.to_vec(),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = account_state(dir.path(), &mock.base, true);
+        let (base, gateway) = start_gateway(state.clone()).await;
+        let http = no_proxy_client();
+        let real = "real-paid-token";
+
+        let response = get_stripe(&http, &base, "/auth/full_stripe_profile", real).await;
+        assert_eq!(response.json::<Value>().await.unwrap()["membershipType"], "ultra");
+
+        mock.set(
+            StatusCode::OK,
+            "application/json",
+            br#"{"membershipType":"pro","source":"upstream"}"#.to_vec(),
+        );
+        let response = get_stripe(&http, &base, "/auth/full_stripe_profile", real).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let json: Value = response.json().await.unwrap();
+        assert_eq!(json["membershipType"], "pro");
+        assert_eq!(json["source"], "upstream");
+
+        let before = mock.requests().len();
+        let response = post_rpc(
+            &http,
+            &base,
+            "/coder.v1.DashboardService/GetCurrentPeriodUsage",
+            real,
+        )
+        .await;
+        assert!(String::from_utf8_lossy(&response.bytes().await.unwrap()).contains("upstream"));
+        assert_eq!(mock.requests().len(), before + 1, "non-free clears free cache");
+        gateway.abort();
     }
 }
