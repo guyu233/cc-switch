@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleHelp, Loader2, Route } from "lucide-react";
+import { CircleHelp, Loader2, Route, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,6 +13,7 @@ import {
 import { HoverTip } from "@/components/ui/hover-tip";
 import {
   useCursorGatewayStatus,
+  useInstallGatewayCa,
   useSetCursorGatewayEnabled,
 } from "@/hooks/useCursorGateway";
 import { toast } from "@/lib/toast";
@@ -26,6 +27,7 @@ export function CursorTakeoverBar() {
   const { t } = useTranslation();
   const statusQuery = useCursorGatewayStatus();
   const setEnabled = useSetCursorGatewayEnabled();
+  const installCa = useInstallGatewayCa();
   const [confirmDisable, setConfirmDisable] = useState(false);
 
   const status = statusQuery.data;
@@ -33,6 +35,7 @@ export function CursorTakeoverBar() {
     status?.proxyRunning && status?.settings === "applied",
   );
   const busy = setEnabled.isPending || statusQuery.isPending;
+  const needsCaTrust = Boolean(status && !status.caTrusted);
 
   const handleToggle = () => {
     if (takeoverOn) {
@@ -107,6 +110,31 @@ export function CursorTakeoverBar() {
             aria-hidden="true"
           />
         </HoverTip>
+
+        {needsCaTrust && (
+          <Button
+            variant="neutral"
+            size="compact"
+            className="ml-auto"
+            disabled={installCa.isPending}
+            data-testid="cursor-topbar-install-ca"
+            onClick={() => installCa.mutate()}
+          >
+            {installCa.isPending ? (
+              <Loader2
+                className="h-3.5 w-3.5 animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <ShieldAlert
+                className="h-3.5 w-3.5"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            )}
+            {t("cursorGateway.ca.install")}
+          </Button>
+        )}
       </div>
 
       <Dialog

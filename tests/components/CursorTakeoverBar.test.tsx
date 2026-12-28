@@ -102,3 +102,29 @@ it("confirms before stopping an active takeover", async () => {
     ),
   );
 });
+
+it("offers a clickable CA install entry in the topbar when the CA is not trusted", async () => {
+  renderBar({
+    ...baseStatus,
+    caExists: false,
+    caTrusted: false,
+  });
+  const install = await screen.findByTestId("cursor-topbar-install-ca");
+  expect(install).toHaveTextContent("cursorGateway.ca.install");
+
+  const toggle = await screen.findByRole("switch", {
+    name: "cursorGateway.topbar.label",
+  });
+  await waitFor(() => expect(toggle).not.toBeDisabled());
+  await userEvent.click(toggle);
+  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).not.toContain(
+    "cursor_gateway_enable",
+  );
+
+  await userEvent.click(install);
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
+      "cursor_gateway_install_ca",
+    ),
+  );
+});
