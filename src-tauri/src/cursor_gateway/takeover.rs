@@ -384,6 +384,74 @@ impl CursorGateway {
             .ok_or_else(|| AppError::Config("Cursor 供应商数据库尚未就绪".into()))
     }
 
+    /// 原生 BYOK 只读状态（不写任何桌面端文件）。
+    pub fn native_byok_status(&self) -> Result<super::native_byok::NativeByokStatus, AppError> {
+        let db = self.db()?;
+        let paths = super::native_byok::NativeByokPaths::live(&self.data_dir)?;
+        Ok(super::native_byok::status(db, &paths))
+    }
+
+    /// 关闭本地代理接管的文件托管（保留 CA 与供应商数据），然后写入桌面端原生 BYOK 配置。
+    /// 若当前有冲突导致无法正常恢复直连，则中止，交给用户先处理，绝不强写。
+    pub async fn native_byok_apply(
+        &self,
+        provider_id: Option<String>,
+    ) -> Result<super::native_byok::NativeByokStatus, AppError> {
+        let target = {
+            let db = self.db()?;
+            super::native_byok::resolve_target(db, provider_id.as_deref())?
+        };
+        let paths = super::native_byok::NativeByokPaths::live(&self.data_dir)?;
+        let status = self.status().await?;
+        let needs_disable = status.settings != "disabled"
+            || status.proxy_running
+            || status.pending_restore
+            || !status.conflicts.is_empty();
+        if needs_disable {
+            let after = self.disable().await?;
+            if after.settings != "disabled" || after.proxy_running {
+                let conflicts = if after.conflicts.is_empty() {
+                    String::new()
+                } else {
+                    format!("（{}）", after.conflicts.join(", "))
+                };
+                return Err(AppError::localized(
+                    "cursor.native_byok.disable_failed",
+                    format!("无法先关闭本地代理接管：仍有冲突或本地服务未停止{conflicts}，未写入原生 BYOK"),
+                    format!("Could not turn off local proxy takeover first: conflicts or the local proxy are still active{conflicts}. Native BYOK was not written"),
+                ));
+            }
+        }
+        let changed = super::native_byok::apply(&target, &paths)?;
+        self.record_event(
+            "native_byok_apply",
+            "ok",
+            Some(format!(
+                "provider={} changed={} models={}",
+                target.provider_id,
+                changed,
+                target.models.len()
+            )),
+        );
+        let db = self.db()?;
+        Ok(super::native_byok::status(db, &paths))
+    }
+
+    /// 收回原生 BYOK 写入：只清自己写入的 Key、模型与开关并还原原值。
+    pub async fn native_byok_release(
+        &self,
+    ) -> Result<super::native_byok::NativeByokStatus, AppError> {
+        let paths = super::native_byok::NativeByokPaths::live(&self.data_dir)?;
+        let changed = super::native_byok::release(&paths)?;
+        self.record_event(
+            "native_byok_release",
+            "ok",
+            Some(format!("changed={changed}")),
+        );
+        let db = self.db()?;
+        Ok(super::native_byok::status(db, &paths))
+    }
+
     /// 只读的目录视图（不写任何文件）：给管理界面展示已配置供应商、模型生效状态与排除原因。
     pub fn catalog_view(&self) -> Result<super::catalog::CatalogView, AppError> {
         let db = self.db()?;

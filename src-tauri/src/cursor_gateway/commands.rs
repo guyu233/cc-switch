@@ -48,6 +48,28 @@ pub async fn cursor_gateway_status(
 }
 
 #[tauri::command]
+pub fn cursor_gateway_native_byok_status(
+    state: State<'_, CursorGatewayState>,
+) -> Result<super::native_byok::NativeByokStatus, String> {
+    state.0.native_byok_status().map_err(err)
+}
+
+#[tauri::command]
+pub async fn cursor_gateway_native_byok_apply(
+    state: State<'_, CursorGatewayState>,
+    provider_id: Option<String>,
+) -> Result<super::native_byok::NativeByokStatus, String> {
+    state.0.native_byok_apply(provider_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn cursor_gateway_native_byok_release(
+    state: State<'_, CursorGatewayState>,
+) -> Result<super::native_byok::NativeByokStatus, String> {
+    state.0.native_byok_release().await.map_err(err)
+}
+
+#[tauri::command]
 pub fn cursor_gateway_install_ca(
     state: State<'_, CursorGatewayState>,
 ) -> Result<(), String> {

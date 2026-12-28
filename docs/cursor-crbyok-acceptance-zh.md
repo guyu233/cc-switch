@@ -8,6 +8,7 @@
 ## 1. 结论摘要
 
 - **核心接管链路与 crbyok 对齐**：受管 Cursor 设置键、本地 CA + HTTPS MITM、GetServerConfig / IsConnected / 模型目录合并 / Statsig 门控 / BidiAppend→RunSSE 基本骨架一致。
+- **⚠️ 2026-12-28 更正**：以下“对齐 / 代码就绪”结论已在 §9 撤回；实测接管链路存在 4 个根因（`account_intercept` 死代码从未接入分发链、`/auth/full_stripe_profile` 被透传导致 Free 模型锁定、`/agent/v1/run` WebSocket 未处理、客户端私有目录覆盖模型列表），修复前不得宣称可用。请先读 §9 与 [`cursor-takeover-root-cause-zh.md`](./cursor-takeover-root-cause-zh.md)。
 - **有一处有意的策略差异（高风险）**：crbyok 开源版默认强制 HTTP/1.1（写 `cursor.general.disableHttp2: true`，`http2_config = 1`）；本实现按已批准方案默认保留 HTTP/2（不写 `disableHttp2`，`http2_config = 0`）。该差异只能在 Windows 真机确认。
 - **相对 crbyok 完整实现，本实现属于第一阶段子集**：crbyok 还实现了 Cursor 工具调用 codec 与本地工具执行、checkpoint / 会话历史、TAB 补全、提交信息、知识库、官方模型显示范围、丰富模型元数据等；本实现只覆盖文本/图片流式对话、四类上游协议与用量记录（工具链在方案 §7.2 明确列为第二阶段）。
 - **真机验收在本机未完成**：本机装有 Cursor 3.36.4，但 CC Switch 数据库里没有 Cursor 供应商与可用第三方 API Key，无法完成真实 Free 账号 + 自有模型对话；详见 §4。
@@ -219,3 +220,15 @@
   - 第 6 层：底部可编辑、带 JSON 校验的配置编辑器；非法 JSON 时禁用结构化字段并拦截保存，保留未知字段与模型原始字段。
 - 移除旧 `advancedConnection` 折叠及原始 i18n key；修复界面显示 `cursor.gateway.form.advancedConnection` 的问题。
 - 新增 `CursorAddProviderDialog.test.tsx`，验证新增 Cursor 供应商先出现共享预设选择器，选中 OpenAI API 后进入带预设条的表单并提交；`CursorProviderForm.test.tsx` 扩展为 7 个用例。前端 `pnpm typecheck` 通过，Cursor 四组组件测试 **17 passed**。
+
+## 9. 2026-12-28 真机取证后的更正（撤回“代码就绪”结论）
+
+- 现象：在 Windows 上点击「接管 Cursor」后，Cursor 仍显示真实 Free 账号、模型选择器仍锁定、CCS 配置的本地模型不出现在可选列表、无常驻本地对话记录；用户质疑 Q11 响应层和接管实际未生效。
+- 复查结论：**§1/§8 中“核心接管链路与 crbyok 对齐 / 代码就绪”的表述不成立**。实测定位到 4 个根因：
+  1. `server.rs::forward()` / `account_intercept` 无任何路由或函数引用（死代码）；`router()` fallback → `runtime::dispatch` → `forward_response` 绕过了账号响应层，Q11(B) 的 Ultra 模拟、Stripe 档案、Free 权益缓存与 7 个账号/用量 RPC 全部不可达。
+  2. Cursor 3.36.4 在 Free 用户打开模型选择器时调用 `refreshMembership() → fetchFullStripeProfile(/auth/full_stripe_profile) → storeMembershipType(响应.membershipType)`；该请求被原样透传官方 `free`，使选择器进入 `confirmed-free / locked_picker`（`Upgrade to unlock more models`）。
+  3. 客户端新版 Agent 使用 WebSocket `GET /agent/v1/run`（`rpc:"agent-run"`、`featureGate:"nal_websocket_client"`）；本机代理日志 66 次升级后出现 68 条 `Failed to handle WebSocket error=HTTP error: 404 Not Found`，`BidiAppend`/`RunSSE` 为 0；网关无此路由且 `axum 0.7` 未启用 `ws` feature。
+  4. 客户端 `computeAvailableDefaultModels()` 优先使用 `privateInferenceCatalog` / `llmGatewayHelperCatalog`，可完全绕过 `AvailableModels` 的本地合并；模型目录字段号（`model_names=1`、`models=2`）本身已对齐。
+- 补充事实：CA 根证书已在当前用户 Root 信任库（`CC Switch Cursor Takeover CA`，到期 2036-12-24），`CursorGatewayPage` 顶栏在未信任时显示安装按钮、诊断抽屉也有安装/移除/复制入口，**CA 不是缺失项**；`takeover.rs::start_runtime()` 构造 `AppState::new` 后未 `.with_db(...)`，若 `state.db=None` 将导致 Cursor 请求日志不落 `proxy_request_logs`（待施工确认）。
+- 处理：本轮按用户要求**只做根因分析与文档修订，不修改代码**。详细证据、修复项 F1–F6 与验收门禁见 [`cursor-takeover-root-cause-zh.md`](./cursor-takeover-root-cause-zh.md) 及方案 §9.13、§9.11 提示词；自动验证基线仍为 `cargo +stable test --lib cursor_gateway` 99 passed / 0 failed / 1 ignored、`pnpm typecheck` 通过（基线不代表功能生效）。
+

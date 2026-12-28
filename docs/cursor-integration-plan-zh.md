@@ -2,7 +2,7 @@
 
 **设计草案 · 2026-12-27**　基线：`添加cursor/grokbuild客户端`，`8bd49eb5993e`（v4.0.63）及当前工作区的未提交原型。本文是静态审阅和实施建议，不是已实现功能或真机验收报告。
 
-> 施工状态（2026-12-28）：本方案第一阶段功能实现与代码级台账已收口，逐项证据见 [`cursor-crbyok-acceptance-zh.md`](./cursor-crbyok-acceptance-zh.md) §8；剩余事项仅为该文档 §8.7 的 Windows 真机/真实环境验收，以及 §8.8 有意安全边界。
+> 施工状态（2026-12-28 更新）：**此前“代码就绪”结论已撤回**。真机取证发现接管链路存在 4 个根因（摘要：`account_intercept` 从未接入分发链、Free 审计依赖的 `/auth/full_stripe_profile` 实际被原样透传、Cursor 3.36.4 使用未处理的 `/agent/v1/run` WebSocket 传输、模型可见性受客户端 private inference/LLM Gateway 目录覆盖），详见 [`cursor-takeover-root-cause-zh.md`](./cursor-takeover-root-cause-zh.md)。在 §9.13 的 F1–F4 完成并满足 §9.13 验收门禁前，不得宣称接管可用；功能实现台账见 [`cursor-crbyok-acceptance-zh.md`](./cursor-crbyok-acceptance-zh.md) §8（仅作实现对照，不代表链路生效）。
 
 ## 1. 这次改什么
 
@@ -362,6 +362,7 @@ HTTP/2 处理遵循三条规则：默认保留 HTTP/2；尊重用户已经选择
 - 复用 CCS 现有请求日志、用量、测试记录和全局入口；不新增 Cursor 专属会话数据库、checkpoint、CAS 附件、完整 Trace 或独立存储管理页。
 - 第一阶段实现完整 Agent 工具链、checkpoint、长会话、TAB、Commit、本机/远程 Agents Window、Molten relay、存储元数据和诊断；第二阶段只验证。
 - **Q11（账号状态注入）：已确认选项 B —— 完整实现，纳入第一阶段施工。** 源码事实与边界见 [`cursor-account-state-injection-zh.md`](./cursor-account-state-injection-zh.md)。实现范围：条件注入 `state.vscdb`（仅 accessToken 缺失/空/等于虚拟 token 时写，真实登录态逐键零改动）+ 响应层 Ultra 伪装（仅对真实 Free 账号，按 token 哈希缓存 5 分钟，非 free 透传）+ 免费权益缓存（5xx 兜底）+ 关闭/切回官方/卸载/崩溃恢复时的完整还原。能力默认关闭、需用户显式开启、可独立回滚，并满足专项文档第 8 节八项工程约束。
+- **Q11 响应层必须可达（根因 RC-1/RC-2）**：`account_intercept` 必须挂在真实分发链（`router()` 的 fallback 或 `runtime::dispatch()` 的唯一转发入口），禁止保留无人引用的 `forward()`；开关开启时 `/auth/stripe_profile`、`/auth/full_stripe_profile` 与 `GetEmail`/`GetUserMeta`/`GetMe`/`GetTeams`/`GetUserProfile`/`GetCurrentPeriodUsage`/`GetUsageLimitStatusAndActiveGrants` 必须按 §9.13 的判定表命中本地响应或 Free 缓存；开关关闭时全部原样透传。
 
 ### 9.2 目标架构
 
@@ -518,31 +519,72 @@ Cursor 普通 IDE / Agents Window / SSH-WLS Agent Host
 把以下内容作为施工代理的任务上下文：
 
 ```text
-你在 D:\cc-switch 工作，分支包含未提交 Cursor 原型，禁止覆盖或清理前人改动。请先读取 docs/cursor-integration-plan-zh.md 和相关源码，再按 P0→P4 顺序实施。
+你在 D:\cc-switch 所在仓库工作。开始前请读 docs/cursor-takeover-root-cause-zh.md（问题记录、证据与验收口径）、docs/cursor-integration-plan-zh.md §9.13（修复施工单）和现有源码，按 F1→F6 顺序处理。F1–F4 与 §9.13 验收门禁通过前，不得宣称本地路由可用，也禁止先做功能补强。禁止覆盖或清理前人改动。
 
-硬约束：
-1. Cursor 固定走 CCS 本地路由；删除用户可见的直连/接管切换和固定双栏工作台，使用 ProviderList/ProviderCard/AddEditDialog/CursorProviderForm。
-2. 第一阶段实现全部功能；第二阶段只验证。不要把工具链、checkpoint、Molten、TAB 或长会话推迟为“以后开发”。
-3. 复用 CCS 现有 proxy_request_logs、usage_daily_rollups、stream_check_logs 和全局用量页面；不要创建第二套普通日志/用量系统。不要默认保存 Cursor 对话、checkpoint、CAS、完整 Trace 或原始请求/响应。
-4. 账号状态注入按 Q11（B）实现。先读专项文档；条件注入必须复刻「真实 token 不覆盖」判定并在事务内完成；关闭接管、切回官方、卸载与崩溃恢复都要还原 `state.vscdb`（上游无此逻辑，必须自己补）；默认关闭、界面标注「本地模拟」、日志不记录 token 值。仍不得把伪造读数写进用量页、账单页或对外报表，也不得改写官方额度。
-5. 所有外部设置写入必须有 journal、冲突检测、原值恢复和崩溃恢复。
-6. 未知模型、Auto 和官方模型按明确路由策略回 Cursor 官方；日志必须标记 byok/cursor_official，禁止隐式换供应商。
-7. 每个子任务先读文件，再改动；每次修改后运行最小验证并报告数字。不要连续盲改同一文件。
+已知工程问题（2026-12-28，具体证据、边界和判定表见根因文档）：
+- P1：`server.rs::forward()` 与 `account_intercept` 没有任何路由引用，默认 fallback 经 `runtime::dispatch()` 直接走 `forward_response`，本地响应处理的入口不可达；
+- P2：Cursor 3.36.4 模型选择器渲染时调用 `refreshMembership()`，其依赖的 `GET /auth/full_stripe_profile` 的 `membershipType` 当前来自上游透传；
+- P3：客户端新版传输 `GET /agent/v1/run`（WebSocket）网关未处理，代理日志有 66 次请求与 68 条 404，`BidiAppend`/`RunSSE` 计数为 0；
+- P4：客户端 `computeAvailableDefaultModels()` 的目录优先级可能覆盖 `AvailableModels` 的合并结果。
+
+约束：
+1. Cursor 固定走 CC Switch 本地路由；使用现有 ProviderList/ProviderCard/AddEditDialog/CursorProviderForm 组件，不新增独立控制台。
+2. 按 docs/cursor-integration-plan-zh.md 的阶段范围实现，不推迟已列入第一期的工作。
+3. 复用 CCS 现有 proxy_request_logs、usage_daily_rollups、stream_check_logs 与全局用量页面；不创建第二套日志/用量系统；不默认保存对话正文、checkpoint、CAS、Trace 或原始请求/响应。
+4. 第 9.13 节和专项文档中涉及本地响应开关、状态还原、界面标注、日志脱敏的要求，必须严格按文档实现；测试态展示信息仅用于本地验证，不得进入用量页、账单页、调用明细、日汇总或对外报表，不得改动官方服务端数据或计费。
+5. 所有外部设置写入必须有 journal、冲突检测、原值恢复与崩溃恢复。
+6. 未知模型、Auto 和官方模型按明确路由策略回 Cursor 官方；日志区分 byok/cursor_official，禁止隐式换供应商。
+7. 每个子任务先读文件、再改动；每次修改后运行最小验证并报告数字，不要连续盲改同一文件。
+8. （F1）按 §9.13 接通本地响应分发：在 `runtime::dispatch()` fallback 顶部或 `router().fallback(forward)` 二选一，使根因文档列出的接口条件处理生效；边界与判定表以根因文档 §4 F1 为准；删除无引用的 `forward()`。补 mock 上游单测，覆盖开关 × 凭据类型 × 接口 × 状态码。
+9. （F2）按根因文档与 §9.13 验证 F1 后模型选择器的展示与选择状态；保留 CORS 头与 `Origin`；诊断只记命中计数。
+10. （F3）处理 `/agent/v1/run` WebSocket：先测量并记录连接状态；按 §9.13 实现 WS 路由（启用 axum `ws` feature 或 WebSocketUpgrade，本地模型复用 `drive_local_run` 事件流并按 `agent-run` 帧编解码，官方模型透传/回退，断开清理 `RunHub`），或在 Statsig 覆盖中调整对应门控让客户端回退 `BidiAppend`+`RunSSE` 并真机验证；补 WS 握手测试，确保 WebSocket 404 降为 0。
+11. （F4）按客户端目录优先级核对 `AvailableModels` 合并结果，确认真机看到并选中本地模型。
+12. （F5）顶栏 `!caTrusted` 时提供可点击的证书安装入口（不要只弹 toast）；保留未 Ready 不启动网关。
+13. （F6）核对 `takeover.rs::start_runtime()` 的 `AppState::new` 是否缺少 `.with_db(...)`；若 `state.db=None` 导致 `proxy_request_logs` 无 Cursor 记录，必须补上数据库句柄并验证 `app_type="cursor"` 日志落库。
+14. 每次提交附验证数字与日志证据：`cargo +stable test --lib cursor_gateway`（基线 99 passed / 0 failed / 1 ignored）、`pnpm typecheck`、关键日志计数。
+15. 只做根因分析与文档修订时不得改代码；施工阶段按 §9.13 的完成标准验收，不得把静态证据当成真机通过。
+
+请逐项执行 docs/cursor-takeover-root-cause-zh.md 第 4 节 F1–F6 与第 5 节验收门禁；先在文档中记录基线数字，再动手修改，修改后复测并更新数字。
 
 执行顺序：
-- P0：状态、隔离配置、CA 状态、settings journal、恢复冲突；
-- P1：Cursor provider/model 数据契约、稳定 ID、迁移和回滚；
-- P2：CCS 原生页面和表单；
-- P3a：代理、CA、路由分类、四协议、HTTP/2、流式取消；
-- P3a-账号：账号状态层（Q11 B）条件注入、响应层 Ultra 伪装、免费权益缓存、独立开关、界面标注与 journal 还原；
-- P3b：TAB、Commit、Agents Window、Molten、工具、MCP、checkpoint、长会话；
-- P3c：请求来源、用量、诊断和脱敏；
-- P4：自动更新、版本兼容、发布构建和回滚；
-- 第二阶段：按 8 组/双窗口/远程/工具/长会话矩阵验证。
+- F0：按根因文档复现现场并记录基线日志计数；
+- F1：本地响应处理接入分发链；
+- F2：模型选择器状态真机验证；
+- F3：`/agent/v1/run` WebSocket 或 Statsig 回退；
+- F4：模型目录可见性核对；
+- F5：CA 入口可用性；
+- F6：运行时数据库句柄与可观测性；
+- 然后按既有 P0→P4 顺序复核剩余功能：P0 状态/隔离/CA 状态/settings journal/恢复冲突；P1 数据契约/迁移/回滚；P2 页面与表单；P3a 代理/CA/路由分类/四协议/HTTP2/流式取消；P3b TAB/Commit/Agents Window/Molten/工具/MCP/checkpoint/长会话；P3c 请求来源/用量/诊断/脱敏；P4 自动更新/版本兼容/发布构建/回滚；最后按 8 组/双窗口/远程/工具/长会话矩阵验证。
 
 每个提交必须说明：改了什么、复用了什么 CCS 能力、如何验证、失败如何回滚、哪些结果仍未知。
 ```
 
 ### 9.12 完成定义
 
-施工阶段完成：P0–P4 代码、数据、路由、工具、存储、诊断、设置和发布集成均已实现；账号状态注入按 Q11（B）一并交付（条件注入、响应层伪装、免费权益缓存、完整还原、默认关闭开关、隔离测试），并逐项满足专项文档第 8 节约束与第 9 节验收清单。验证阶段完成：Windows 真实 Free 双窗口、8 组协议、高级能力、TAB、Agents Window、远程 relay、工具链、checkpoint、恢复和诊断矩阵均有明确结果。macOS/Linux 以“默认兼容，待用户反馈验证”发布。
+施工阶段完成：P0–P4 代码、数据、路由、工具、存储、诊断、设置和发布集成均已实现；账号状态注入按 Q11（B）一并交付（条件注入、响应层伪装、免费权益缓存、完整还原、默认关闭开关、隔离测试），并逐项满足专项文档第 8 节约束与第 9 节验收清单；**§9.13 的 F1–F4 已完成且验收门禁全部通过**（未通过前不得以“代码就绪”宣称接管可用）。验证阶段完成：Windows 真实 Free 双窗口、8 组协议、高级能力、TAB、Agents Window、远程 relay、工具链、checkpoint、恢复和诊断矩阵均有明确结果。macOS/Linux 以“默认兼容，待用户反馈验证”发布。
+
+
+### 9.13 接管失效根因与修复施工单（2026-12-28 新增，先于一切功能补强）
+
+> 事实与证据见 [`cursor-takeover-root-cause-zh.md`](./cursor-takeover-root-cause-zh.md)。本节只规定修复要求和验收门禁，不重复源码细节。施工代理必须先复读根因文档和现有源码，再按 F1→F6 顺序修改；每次改动后运行最小验证并更新台账数字。
+
+**根因速览**：
+- RC-1 `account_intercept` 是死代码：`router()` 只挂 13 条显式路由，其余进入 `dispatch_fallback → runtime::dispatch → forward_response`，而 `forward()` 无任何引用，Q11 响应层（Ultra 模拟、Stripe 档案、Free 缓存、账号/用量 RPC）全部不可达。
+- RC-2 客户端模型锁定的直接触发点：Cursor 3.36.4 在 Free 用户打开模型选择器时执行 `refreshMembership() → fetchFullStripeProfile(/auth/full_stripe_profile) → storeMembershipType(响应.membershipType)`；该请求因 RC-1 被原样透传官方 `free`，使选择器进入 `confirmed-free / locked_picker`（`Upgrade to unlock more models`）。
+- RC-3 Cursor 3.36.4 新版 Agent 使用 WebSocket `GET /agent/v1/run`（`rpc:"agent-run"`, `featureGate:"nal_websocket_client"`, `run_inference_websocket_client:{enabled:false}`）；代理日志 66 次升级后 68 条 `Failed to handle WebSocket error=HTTP error: 404 Not Found`，`BidiAppend`/`RunSSE` 为 0；网关 `router()` 无此路由且 `axum = "0.7"` 未启用 `ws` feature。
+- RC-4 模型目录合并本身字段号已对齐（`model_names=1`/`models=2`，AvailableModel 各字段与客户端 proto 一致），但客户端 `computeAvailableDefaultModels()` 优先级为 `privateInferenceCatalog`（非 off 且 ready） → `llmGatewayHelperCatalog()` → 持久化的 `availableDefaultModels2`（AvailableModels 响应） → 内置默认；若前两者激活则完全绕过合并结果，且 `modelPickerDisplayConfiguration.lockedSelection` 会覆盖显示。
+
+**修复项与完成标准**：
+1. **F1（P0，Q11 可达）**：将账号响应层接入真实分发链（推荐：`runtime::dispatch()` 的 fallback 顶部统一判断 `account_enabled()` 后调用 `account_intercept`；或把 `router().fallback(forward)` 作为唯一入口并让 `runtime::dispatch` 默认分支也走 `forward`；不要保留两条并行绕过路径）。判定表必须逐项覆盖：POST `GetEmail`、`GetUserMeta`、`GetMe`、`GetTeams`、`GetUserProfile`、`GetCurrentPeriodUsage`、`GetUsageLimitStatusAndActiveGrants`（本地虚拟 token 直接本地 Ultra；真实 token 且 Free 已确认缓存 5 分钟内本地 Ultra）；GET `/auth/stripe_profile`、`/auth/full_stripe_profile`（本地 token 本地 Ultra；真实 token 先透传观察 `membershipType`，`free` 写缓存并替换为本地 Ultra，`pro`/`ultra`/`business` 原样透传并清缓存；5xx 且已确认 Free 用缓存兜底；401/4xx 不兜底）；开关关闭时全部原样透传。补 mock 上游单测覆盖开关 × token 类型 × 接口 × 5xx/401；移除或恒引用 `forward()` 死代码。
+2. **F2（P0，Free 选择器解锁）**：F1 生效后验证 `refreshMembership` 拿到本地 `membershipType=ultra`；保留 CORS 头与 `Origin`；在接管/停用与诊断中记录 `account_intercept` 命中计数（脱敏，不记 token）；按现有 `restartHint` 提示重启 Cursor。真机两窗口复测：打开模型选择器不再显示 `confirmed-free` 锁定。不得修改官方额度/账单，不得把模拟读数写入用量页。
+3. **F3（P0，`/agent/v1/run`）**：先测量（代理日志记录 `upgrade_status`，不记 payload），再二选一实现：A. 为 `router()` 增加 `/agent/v1/run` WebSocket 升级处理（开启 `axum` 的 `ws` feature 或 `axum::extract::ws::WebSocketUpgrade`，本地模型复用 `drive_local_run` 事件流并按 `agent-run` proto 帧编解码；官方模型透传或按原策略回退；断开清理 `RunHub`）；B. 在 Statsig 覆盖中关闭/调整 `run_inference_websocket_client` 与 `nal_websocket_client`，让客户端回退到既有 `BidiAppend`+`RunSSE` 并在真机验证本地流式。必须补 WS 握手/升级 mock 上游测试，并确保原 Connect 流测试不回归、日志中 WebSocket 404 归零。
+4. **F4（P1，模型可见性）**：真机抓包核对 `AvailableModels` 响应与客户端 `availableDefaultModels2` 持久化值，确认合并条目未被 `privateInferenceCatalog`/`llmGatewayHelperCatalog` 覆盖；核对 `is_hidden`、`visible_in_routed_model_view`、`named_model_section_index`、`model_picker_badges[].variant` 等字段；不得通过隐藏官方模型绕过 Free 锁定。
+5. **F5（P1，CA 可用性非根因）**：顶栏「接管 Cursor」在 `!status.caTrusted` 时直接进入证书安装或提供可点击的“去安装证书”，不能只弹 toast；设置 → 应用配置 → Cursor 可显示只读 CA 状态/安装入口；保留 `blockedByCa` 未 Ready 不启动网关门禁。
+6. **F6（P2，运行时可观测性）**：确认 `takeover.rs::start_runtime()` 构造 `AppState::new` 时是否未 `.with_db(...)` 注入数据库；若 `state.db=None` 导致 `proxy_request_logs` 无 Cursor 记录，必须注入并验证 `app_type="cursor"` 真实日志落库。诊断中可观测 `account_intercept` 命中、`agent/v1/run`、WebSocket 404 计数。
+
+**验收门禁（F1–F4 全部通过前不得宣称接管可用）**：
+- `cargo +stable test --lib cursor_gateway` 全绿（当前基线 99 passed / 0 failed / 1 ignored），新增 F1/F3 用例；`pnpm typecheck` 通过。
+- 日志：接管期间 `/auth/full_stripe_profile` 命中网关且对真实 Free 返回本地 `membershipType=ultra`（脱敏仅记命中）；真机 Free 账号普通 IDE 与 Agents Window 模型选择器不锁定、能看到并选中本地模型。
+- 日志：`/agent/v1/run` 不再出现 `Failed to handle WebSocket 404`，或 Statsig 回退后出现 `BidiAppend`/`RunSSE` 本地流式并写入 `proxy_request_logs.app_type="cursor"`、`request_source=byok`。
+- 副作用：关闭接管后 `state.vscdb` 与 `settings.json` 完整还原，官方 Free 状态恢复；未把模拟读数写入用量/账单/日报；未改 `http.noProxy`、未改 `disableHttp2`；未知/Auto/官方模型走官方透传并在日志区分 `byok`/`cursor_official`。
+

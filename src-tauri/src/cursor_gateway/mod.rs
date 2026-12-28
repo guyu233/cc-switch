@@ -18,6 +18,7 @@ pub mod runtime;
 pub mod session;
 pub mod diagnostics;
 pub mod migration;
+pub mod native_byok;
 pub mod molten;
 pub mod proto;
 pub mod proxy;
