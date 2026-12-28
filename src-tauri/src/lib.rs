@@ -2102,6 +2102,8 @@ pub fn run() {
             cursor_gateway::commands::cursor_gateway_regenerate_ca,
             cursor_gateway::commands::cursor_gateway_remove_ca,
             cursor_gateway::commands::cursor_gateway_export_ca,
+            cursor_gateway::commands::cursor_gateway_cursor_running,
+            cursor_gateway::commands::cursor_gateway_restart_cursor,
             cursor_gateway::commands::cursor_gateway_enable,
             cursor_gateway::commands::cursor_gateway_disable,
             cursor_gateway::commands::cursor_gateway_disable_force,

@@ -5465,6 +5465,22 @@
       "reportCopyFailed": "複製到剪貼簿失敗",
       "cleared": "診斷記錄已清空"
     },
+    "restart": {
+      "manual": "重啟 Cursor",
+      "manualBusy": "正在重啟…",
+      "titleEnabled": "接管已開啟，是否重啟 Cursor？",
+      "titleDisabled": "接管已關閉，是否重啟 Cursor？",
+      "titleCaInstalled": "本機 CA 已更新，是否重啟 Cursor？",
+      "titleCaRegenerated": "本機 CA 已重新產生，是否重啟 Cursor？",
+      "descTakeover": "代理設定已更新，立即重啟 Cursor 可使新設定馬上生效；你也可以稍後手動重啟。",
+      "descCaInstalled": "立即重啟 Cursor 可使新的憑證信任生效；你也可以稍後手動重啟。",
+      "descCaRegenerated": "新憑證需要重啟 Cursor 後生效；立即重啟不會停止 CC Switch 本機代理，你也可以稍後手動重啟。",
+      "confirm": "立即重啟",
+      "later": "稍後手動重啟",
+      "busy": "正在重啟…",
+      "done": "已重啟 Cursor",
+      "failed": "重啟 Cursor 失敗：{{error}}"
+    },
     "ca": {
       "install": "安裝憑證",
       "installed": "本地根憑證已安裝",
@@ -5483,7 +5499,7 @@
       "regenerateWhileRunning": "重新產生會短暫停止並重啟本機代理，完成後需重啟 Cursor 使新憑證生效。",
       "reinstallConfirm": "重新安裝",
       "regenerateConfirm": "重新產生並安裝",
-      "regenerated": "本機 CA 已重新產生並安裝信任，請重啟 Cursor 使新憑證生效。",
+      "regenerated": "本機 CA 已重新產生並安裝信任",
       "regenerateFailed": "重新產生 CA 失敗：{{error}}",
       "cardTitle": "本機 CA 憑證",
       "httpsTitle": "HTTPS 接管憑證",

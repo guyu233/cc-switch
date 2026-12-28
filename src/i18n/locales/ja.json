@@ -5465,6 +5465,22 @@
       "reportCopyFailed": "クリップボードへのコピーに失敗しました",
       "cleared": "診断記録をクリアしました"
     },
+    "restart": {
+      "manual": "Cursor を再起動",
+      "manualBusy": "再起動中…",
+      "titleEnabled": "テイクオーバーを有効にしました。Cursor を再起動しますか？",
+      "titleDisabled": "テイクオーバーを無効にしました。Cursor を再起動しますか？",
+      "titleCaInstalled": "ローカル CA を更新しました。Cursor を再起動しますか？",
+      "titleCaRegenerated": "ローカル CA を再生成しました。Cursor を再起動しますか？",
+      "descTakeover": "プロキシ設定が更新されました。今すぐ Cursor を再起動すると新しい設定がすぐに反映されます。後で手動で再起動することもできます。",
+      "descCaInstalled": "今すぐ Cursor を再起動すると新しい証明書の信頼が反映されます。後で手動で再起動することもできます。",
+      "descCaRegenerated": "新しい証明書は Cursor の再起動後に反映されます。今すぐ再起動しても CC Switch のローカルプロキシは停止しません。後で手動で再起動することもできます。",
+      "confirm": "今すぐ再起動",
+      "later": "後で手動で再起動",
+      "busy": "再起動中…",
+      "done": "Cursor を再起動しました",
+      "failed": "Cursor の再起動に失敗しました：{{error}}"
+    },
     "ca": {
       "install": "証明書をインストール",
       "installed": "ローカルルート CA をインストールしました",
@@ -5483,7 +5499,7 @@
       "regenerateWhileRunning": "再生成するとローカルプロキシが一時停止して再起動されます。完了後、新しい証明書を有効にするには Cursor を再起動してください。",
       "reinstallConfirm": "再インストール",
       "regenerateConfirm": "再生成してインストール",
-      "regenerated": "ローカル CA を再生成して信頼しました。新しい証明書を有効にするには Cursor を再起動してください。",
+      "regenerated": "ローカル CA を再生成し、信頼をインストールしました",
       "regenerateFailed": "CA の再生成に失敗しました：{{error}}",
       "cardTitle": "ローカル CA 証明書",
       "httpsTitle": "HTTPS テイクオーバー証明書",

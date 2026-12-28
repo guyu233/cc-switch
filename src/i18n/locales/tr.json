@@ -5465,6 +5465,22 @@
       "reportCopyFailed": "Panoya kopyalama başarısız",
       "cleared": "Tanılama kayıtları temizlendi"
     },
+    "restart": {
+      "manual": "Cursor'ı yeniden başlat",
+      "manualBusy": "Yeniden başlatılıyor…",
+      "titleEnabled": "Yerel proxy açıldı. Cursor yeniden başlatılsın mı?",
+      "titleDisabled": "Yerel proxy kapatıldı. Cursor yeniden başlatılsın mı?",
+      "titleCaInstalled": "Yerel CA güncellendi. Cursor yeniden başlatılsın mı?",
+      "titleCaRegenerated": "Yerel CA yeniden oluşturuldu. Cursor yeniden başlatılsın mı?",
+      "descTakeover": "Proxy ayarları güncellendi. Yeni ayarların hemen geçerli olması için Cursor'ı şimdi yeniden başlatın; daha sonra da elle yeniden başlatabilirsiniz.",
+      "descCaInstalled": "Yeni sertifika güveninin geçerli olması için Cursor'ı şimdi yeniden başlatın; daha sonra da elle yeniden başlatabilirsiniz.",
+      "descCaRegenerated": "Yeni sertifika Cursor yeniden başlatıldıktan sonra geçerli olur. Şimdi yeniden başlatmak CC Switch yerel proxy'sini durdurmaz; daha sonra da elle yeniden başlatabilirsiniz.",
+      "confirm": "Şimdi yeniden başlat",
+      "later": "Daha sonra elle yeniden başlat",
+      "busy": "Yeniden başlatılıyor…",
+      "done": "Cursor yeniden başlatıldı",
+      "failed": "Cursor yeniden başlatılamadı: {{error}}"
+    },
     "ca": {
       "install": "Sertifikayı yükle",
       "installed": "Yerel kök CA yüklendi",
@@ -5483,7 +5499,7 @@
       "regenerateWhileRunning": "Yeniden oluşturma yerel proxy'i kısa süre durdurup yeniden başlatır; yeni sertifikanın etkin olması için işlem sonrasında Cursor'ı yeniden başlatın.",
       "reinstallConfirm": "Yeniden yükle",
       "regenerateConfirm": "Yeniden oluştur ve yükle",
-      "regenerated": "Yerel CA yeniden oluşturuldu ve güvenildi. Yeni sertifikanın etkin olması için Cursor'ı yeniden başlatın.",
+      "regenerated": "Yerel CA yeniden oluşturuldu ve güvenilir olarak yüklendi",
       "regenerateFailed": "CA yeniden oluşturulamadı: {{error}}",
       "cardTitle": "Yerel CA sertifikası",
       "httpsTitle": "HTTPS yerel proxy sertifikası",

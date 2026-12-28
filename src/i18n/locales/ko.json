@@ -5465,6 +5465,22 @@
       "reportCopyFailed": "클립보드 복사 실패",
       "cleared": "진단 기록을 지웠습니다"
     },
+    "restart": {
+      "manual": "Cursor 다시 시작",
+      "manualBusy": "다시 시작 중…",
+      "titleEnabled": "로컬 프록시가 켜졌습니다. Cursor를 다시 시작할까요?",
+      "titleDisabled": "로컬 프록시가 꺼졌습니다. Cursor를 다시 시작할까요?",
+      "titleCaInstalled": "로컬 CA가 업데이트되었습니다. Cursor를 다시 시작할까요?",
+      "titleCaRegenerated": "로컬 CA가 다시 생성되었습니다. Cursor를 다시 시작할까요?",
+      "descTakeover": "프록시 설정이 업데이트되었습니다. 지금 Cursor를 다시 시작하면 새 설정이 즉시 적용됩니다. 나중에 수동으로 다시 시작할 수도 있습니다.",
+      "descCaInstalled": "지금 Cursor를 다시 시작하면 새 인증서 신뢰가 적용됩니다. 나중에 수동으로 다시 시작할 수도 있습니다.",
+      "descCaRegenerated": "새 인증서는 Cursor를 다시 시작해야 적용됩니다. 지금 다시 시작해도 CC Switch 로컬 프록시는 중지되지 않습니다. 나중에 수동으로 다시 시작할 수도 있습니다.",
+      "confirm": "지금 다시 시작",
+      "later": "나중에 수동으로 다시 시작",
+      "busy": "다시 시작 중…",
+      "done": "Cursor를 다시 시작했습니다",
+      "failed": "Cursor 다시 시작 실패: {{error}}"
+    },
     "ca": {
       "install": "인증서 설치",
       "installed": "로컬 루트 CA 설치됨",
@@ -5483,7 +5499,7 @@
       "regenerateWhileRunning": "다시 생성하면 로컬 프록시가 잠시 중지되었다가 다시 시작됩니다. 완료 후 새 인증서를 적용하려면 Cursor를 재시작하세요.",
       "reinstallConfirm": "다시 설치",
       "regenerateConfirm": "다시 생성 및 설치",
-      "regenerated": "로컬 CA를 다시 생성하고 신뢰했습니다. 새 인증서를 적용하려면 Cursor를 재시작하세요.",
+      "regenerated": "로컬 CA를 다시 생성하고 신뢰를 설치했습니다",
       "regenerateFailed": "CA 다시 생성 실패: {{error}}",
       "cardTitle": "로컬 CA 인증서",
       "httpsTitle": "HTTPS 로컬 프록시 인증서",

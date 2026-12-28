@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleHelp, Loader2, Route, ShieldCheck } from "lucide-react";
+import { CircleHelp, Loader2, RotateCw, Route, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -12,10 +12,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { HoverTip } from "@/components/ui/hover-tip";
+import { CursorRestartDialog } from "@/components/cursor-gateway/CursorRestartDialog";
 import {
   useCursorGatewayStatus,
   useInstallGatewayCa,
   useRegenerateGatewayCa,
+  useRestartCursor,
   useSetCursorGatewayEnabled,
 } from "@/hooks/useCursorGateway";
 import { toast } from "@/lib/toast";
@@ -31,6 +33,7 @@ export function CursorTakeoverBar() {
   const setEnabled = useSetCursorGatewayEnabled();
   const installCa = useInstallGatewayCa();
   const regenerateCa = useRegenerateGatewayCa();
+  const restartCursor = useRestartCursor();
   const [confirmDisable, setConfirmDisable] = useState(false);
   const [caDialogOpen, setCaDialogOpen] = useState(false);
   const [shouldRegenerate, setShouldRegenerate] = useState(false);
@@ -124,6 +127,31 @@ export function CursorTakeoverBar() {
           />
         </HoverTip>
 
+        <Button
+          variant="quiet"
+          size="compact"
+          className="ms-auto"
+          disabled={restartCursor.isPending || setEnabled.isPending}
+          data-testid="cursor-topbar-restart-cursor"
+          onClick={() => restartCursor.mutate()}
+        >
+          {restartCursor.isPending ? (
+            <Loader2
+              className="h-3.5 w-3.5 animate-spin"
+              aria-hidden="true"
+            />
+          ) : (
+            <RotateCw
+              className="h-3.5 w-3.5"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          )}
+          {restartCursor.isPending
+            ? t("cursorGateway.restart.manualBusy")
+            : t("cursorGateway.restart.manual")}
+        </Button>
+
         </div>
 
         <div
@@ -190,6 +218,8 @@ export function CursorTakeoverBar() {
           </div>
         </div>
       </div>
+
+      <CursorRestartDialog />
 
       <Dialog
         open={caDialogOpen}

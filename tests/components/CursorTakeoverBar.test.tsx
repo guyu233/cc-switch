@@ -37,10 +37,15 @@ const baseStatus: CursorGatewayStatus = {
   manualRecovery: "manual recovery",
 };
 
-function renderBar(status: CursorGatewayStatus) {
+function renderBar(
+  status: CursorGatewayStatus,
+  options: { cursorRunning?: boolean } = {},
+) {
   const client = createTestQueryClient();
   vi.mocked(invoke).mockImplementation(async (command: string) => {
     if (command === "cursor_gateway_status") return status;
+    if (command === "cursor_gateway_cursor_running")
+      return options.cursorRunning ?? false;
     if (command === "cursor_gateway_enable")
       return {
         ...status,
@@ -193,6 +198,94 @@ it("regenerates the CA while takeover is running and warns about the proxy resta
   await waitFor(() =>
     expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
       "cursor_gateway_regenerate_ca",
+    ),
+  );
+});
+
+it("prompts to restart Cursor after enabling takeover and restarts on consent", async () => {
+  renderBar(baseStatus, { cursorRunning: true });
+  const toggle = await screen.findByRole("switch", {
+    name: "cursorGateway.topbar.label",
+  });
+  await waitFor(() => expect(toggle).not.toBeDisabled());
+  await userEvent.click(toggle);
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
+      "cursor_gateway_enable",
+    ),
+  );
+  const dialog = await screen.findByTestId("cursor-restart-dialog");
+  expect(dialog).toHaveTextContent("cursorGateway.restart.titleEnabled");
+  await userEvent.click(screen.getByTestId("cursor-restart-confirm"));
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
+      "cursor_gateway_restart_cursor",
+    ),
+  );
+});
+
+it("does not restart Cursor when the user chooses to restart later", async () => {
+  renderBar(baseStatus, { cursorRunning: true });
+  const toggle = await screen.findByRole("switch", {
+    name: "cursorGateway.topbar.label",
+  });
+  await waitFor(() => expect(toggle).not.toBeDisabled());
+  await userEvent.click(toggle);
+  await screen.findByTestId("cursor-restart-dialog");
+  await userEvent.click(screen.getByTestId("cursor-restart-later"));
+  expect(
+    vi.mocked(invoke).mock.calls.map(([command]) => command),
+  ).not.toContain("cursor_gateway_restart_cursor");
+});
+
+it("does not prompt to restart Cursor when Cursor is not running", async () => {
+  renderBar(baseStatus, { cursorRunning: false });
+  const toggle = await screen.findByRole("switch", {
+    name: "cursorGateway.topbar.label",
+  });
+  await waitFor(() => expect(toggle).not.toBeDisabled());
+  await userEvent.click(toggle);
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
+      "cursor_gateway_enable",
+    ),
+  );
+  expect(screen.queryByTestId("cursor-restart-dialog")).not.toBeInTheDocument();
+});
+
+it("prompts to restart Cursor after regenerating the CA", async () => {
+  renderBar(
+    {
+      ...baseStatus,
+      settings: "applied",
+      proxyRunning: true,
+      lifecycle: "takeover_enabled",
+    },
+    { cursorRunning: true },
+  );
+  await userEvent.click(await screen.findByTestId("cursor-topbar-reinstall-ca"));
+  await userEvent.click(
+    await screen.findByTestId("cursor-topbar-regenerate-ca-checkbox"),
+  );
+  await userEvent.click(await screen.findByTestId("cursor-topbar-ca-confirm"));
+  const dialog = await screen.findByTestId("cursor-restart-dialog");
+  expect(dialog).toHaveTextContent("cursorGateway.restart.titleCaRegenerated");
+  await userEvent.click(screen.getByTestId("cursor-restart-confirm"));
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
+      "cursor_gateway_restart_cursor",
+    ),
+  );
+});
+
+it("manually restarts Cursor from the topbar button", async () => {
+  renderBar(baseStatus);
+  const restart = await screen.findByTestId("cursor-topbar-restart-cursor");
+  expect(restart).toHaveTextContent("cursorGateway.restart.manual");
+  await userEvent.click(restart);
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
+      "cursor_gateway_restart_cursor",
     ),
   );
 });

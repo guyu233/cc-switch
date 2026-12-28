@@ -5465,6 +5465,22 @@
       "reportCopyFailed": "Kopieren in die Zwischenablage fehlgeschlagen",
       "cleared": "Diagnoseeinträge geleert"
     },
+    "restart": {
+      "manual": "Cursor neu starten",
+      "manualBusy": "Wird neu gestartet…",
+      "titleEnabled": "Übernahme aktiviert. Cursor neu starten?",
+      "titleDisabled": "Übernahme deaktiviert. Cursor neu starten?",
+      "titleCaInstalled": "Lokales CA-Zertifikat aktualisiert. Cursor neu starten?",
+      "titleCaRegenerated": "Lokales CA-Zertifikat neu erzeugt. Cursor neu starten?",
+      "descTakeover": "Die Proxy-Einstellungen wurden aktualisiert. Wenn du Cursor jetzt neu startest, wird die neue Konfiguration sofort wirksam; du kannst Cursor auch später manuell neu starten.",
+      "descCaInstalled": "Wenn du Cursor jetzt neu startest, wird das neue Zertifikatsvertrauen sofort wirksam; du kannst Cursor auch später manuell neu starten.",
+      "descCaRegenerated": "Das neue Zertifikat wird erst nach einem Neustart von Cursor wirksam. Ein sofortiger Neustart beendet den lokalen Proxy von CC Switch nicht; du kannst Cursor auch später manuell neu starten.",
+      "confirm": "Jetzt neu starten",
+      "later": "Später manuell neu starten",
+      "busy": "Wird neu gestartet…",
+      "done": "Cursor wurde neu gestartet",
+      "failed": "Cursor konnte nicht neu gestartet werden: {{error}}"
+    },
     "ca": {
       "install": "Zertifikat installieren",
       "installed": "Lokale Root-CA installiert",
@@ -5483,7 +5499,7 @@
       "regenerateWhileRunning": "Beim Neu-Erzeugen wird der lokale Proxy kurz gestoppt und neu gestartet; starte danach Cursor neu, damit das neue Zertifikat wirksam wird.",
       "reinstallConfirm": "Neu installieren",
       "regenerateConfirm": "Neu erzeugen und installieren",
-      "regenerated": "Lokale CA neu erzeugt und vertraut. Starte Cursor neu, damit das neue Zertifikat wirksam wird.",
+      "regenerated": "Lokales CA-Zertifikat neu erzeugt und vertrauenswürdig installiert",
       "regenerateFailed": "CA neu erzeugen fehlgeschlagen: {{error}}",
       "cardTitle": "Lokales CA-Zertifikat",
       "httpsTitle": "HTTPS-Übernahmezertifikat",

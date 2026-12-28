@@ -71,6 +71,22 @@ pub fn cursor_gateway_export_ca(state: State<'_, CursorGatewayState>) -> Result<
     state.0.export_ca().map_err(err)
 }
 
+/// 查询本机 Cursor 是否正在运行；前端只在运行中才弹重启确认。
+#[tauri::command]
+pub async fn cursor_gateway_cursor_running(
+    state: State<'_, CursorGatewayState>,
+) -> Result<bool, String> {
+    Ok(state.0.cursor_running().await)
+}
+
+/// 用户确认后重启 Cursor（正常退出优先，超时后强制结束再拉起）。
+#[tauri::command]
+pub async fn cursor_gateway_restart_cursor(
+    state: State<'_, CursorGatewayState>,
+) -> Result<(), String> {
+    state.0.restart_cursor().await.map_err(err)
+}
+
 #[tauri::command]
 pub async fn cursor_gateway_enable(
     state: State<'_, CursorGatewayState>,
