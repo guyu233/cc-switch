@@ -1602,6 +1602,186 @@ pub mod agent {
     }
 }
 
+/// `/agent/v1/run` WebSocket 传输帧（Cursor 3.36.4 `agent.v1.AgentWebSocket*`）。
+/// 字段号对齐客户端 `cursor-agent-host/dist/254.js` 中的 `$()` 定义。
+pub mod agent_ws {
+    use super::agent;
+
+    pub const PROTOCOL_V1: i32 = 1;
+    pub const CODE_CANCELED: i32 = 1;
+    pub const CODE_UNKNOWN: i32 = 2;
+    pub const CODE_INVALID_ARGUMENT: i32 = 3;
+    pub const CODE_DEADLINE_EXCEEDED: i32 = 4;
+    pub const CODE_NOT_FOUND: i32 = 5;
+    pub const CODE_ALREADY_EXISTS: i32 = 6;
+    pub const CODE_PERMISSION_DENIED: i32 = 7;
+    pub const CODE_RESOURCE_EXHAUSTED: i32 = 8;
+    pub const CODE_FAILED_PRECONDITION: i32 = 9;
+    pub const CODE_ABORTED: i32 = 10;
+    pub const CODE_OUT_OF_RANGE: i32 = 11;
+    pub const CODE_UNIMPLEMENTED: i32 = 12;
+    pub const CODE_INTERNAL: i32 = 13;
+    pub const CODE_UNAVAILABLE: i32 = 14;
+    pub const CODE_DATA_LOSS: i32 = 15;
+    pub const CODE_UNAUTHENTICATED: i32 = 16;
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketHello {
+        #[prost(int32, tag = "1")]
+        pub protocol_version: i32,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketRunIdentity {
+        #[prost(string, tag = "1")]
+        pub run_id: String,
+        #[prost(string, tag = "2")]
+        pub request_id: String,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketHeader {
+        #[prost(string, tag = "1")]
+        pub name: String,
+        #[prost(string, tag = "2")]
+        pub value: String,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketRunStart {
+        #[prost(message, optional, tag = "1")]
+        pub identity: Option<AgentWebSocketRunIdentity>,
+        #[prost(message, repeated, tag = "2")]
+        pub headers: Vec<AgentWebSocketHeader>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketClientMessage {
+        #[prost(string, tag = "1")]
+        pub run_id: String,
+        #[prost(int64, tag = "2")]
+        pub sequence: i64,
+        #[prost(bytes = "vec", tag = "3")]
+        pub message: Vec<u8>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketClientHalfClose {
+        #[prost(string, tag = "1")]
+        pub run_id: String,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketCancelRun {
+        #[prost(string, tag = "1")]
+        pub run_id: String,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketRunAccepted {
+        #[prost(message, optional, tag = "1")]
+        pub identity: Option<AgentWebSocketRunIdentity>,
+        #[prost(message, repeated, tag = "2")]
+        pub headers: Vec<AgentWebSocketHeader>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketServerMessage {
+        #[prost(string, tag = "1")]
+        pub run_id: String,
+        #[prost(int64, tag = "2")]
+        pub sequence: i64,
+        #[prost(bytes = "vec", tag = "3")]
+        pub message: Vec<u8>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketConnectErrorDetail {
+        #[prost(string, tag = "1")]
+        pub type_name: String,
+        #[prost(bytes = "vec", tag = "2")]
+        pub binary_value: Vec<u8>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketConnectError {
+        #[prost(int32, tag = "1")]
+        pub code: i32,
+        #[prost(string, tag = "2")]
+        pub raw_message: String,
+        #[prost(message, repeated, tag = "3")]
+        pub metadata: Vec<AgentWebSocketHeader>,
+        #[prost(message, repeated, tag = "4")]
+        pub details: Vec<AgentWebSocketConnectErrorDetail>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketRunEnd {
+        #[prost(message, optional, tag = "1")]
+        pub identity: Option<AgentWebSocketRunIdentity>,
+        #[prost(message, repeated, tag = "2")]
+        pub trailers: Vec<AgentWebSocketHeader>,
+        #[prost(message, optional, tag = "3")]
+        pub error: Option<AgentWebSocketConnectError>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketRunRejected {
+        #[prost(message, optional, tag = "1")]
+        pub identity: Option<AgentWebSocketRunIdentity>,
+        #[prost(message, optional, tag = "2")]
+        pub error: Option<AgentWebSocketConnectError>,
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketClientFrame {
+        #[prost(oneof = "agent_web_socket_client_frame::Frame", tags = "1, 2, 3, 4, 5")]
+        pub frame: Option<agent_web_socket_client_frame::Frame>,
+    }
+
+    pub mod agent_web_socket_client_frame {
+        #[derive(Clone, PartialEq, ::prost::Oneof)]
+        pub enum Frame {
+            #[prost(message, tag = "1")]
+            Hello(super::AgentWebSocketHello),
+            #[prost(message, tag = "2")]
+            RunStart(super::AgentWebSocketRunStart),
+            #[prost(message, tag = "3")]
+            ClientMessage(super::AgentWebSocketClientMessage),
+            #[prost(message, tag = "4")]
+            HalfClose(super::AgentWebSocketClientHalfClose),
+            #[prost(message, tag = "5")]
+            CancelRun(super::AgentWebSocketCancelRun),
+        }
+    }
+
+    #[derive(Clone, PartialEq, ::prost::Message)]
+    pub struct AgentWebSocketServerFrame {
+        #[prost(oneof = "agent_web_socket_server_frame::Frame", tags = "1, 2, 3, 4, 5")]
+        pub frame: Option<agent_web_socket_server_frame::Frame>,
+    }
+
+    pub mod agent_web_socket_server_frame {
+        #[derive(Clone, PartialEq, ::prost::Oneof)]
+        pub enum Frame {
+            #[prost(message, tag = "1")]
+            Hello(super::AgentWebSocketHello),
+            #[prost(message, tag = "2")]
+            RunAccepted(super::AgentWebSocketRunAccepted),
+            #[prost(message, tag = "3")]
+            ServerMessage(super::AgentWebSocketServerMessage),
+            #[prost(message, tag = "4")]
+            RunEnd(super::AgentWebSocketRunEnd),
+            #[prost(message, tag = "5")]
+            RunRejected(super::AgentWebSocketRunRejected),
+        }
+    }
+
+    // 保留到 `agent` 的引用，避免未来拆分模块时忘掉两边共享的请求类型。
+    #[allow(dead_code)]
+    pub type RunRequest = agent::AgentRunRequest;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

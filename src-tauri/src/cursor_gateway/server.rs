@@ -8,14 +8,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
+use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap, HeaderValue, Request, Response, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::Router;
 use bytes::BytesMut;
 use chrono::Utc;
-use futures::StreamExt;
+use futures::{SinkExt, StreamExt};
 use prost::Message;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -346,6 +347,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/aiserver.v1.BidiService/BidiAppend", post(bidi_append))
         .route("/agent.v1.AgentService/RunSSE", post(run_sse))
+        .route("/agent/v1/run", get(agent_run_ws))
         .fallback(dispatch_fallback)
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(state)
@@ -1041,6 +1043,72 @@ async fn bidi_append(State(state): State<Arc<AppState>>, request: Request<Body>)
     }
 }
 
+enum LocalRunResolution {
+    Ready(LocalRun),
+    MissingCredentials {
+        provider: ProviderConfig,
+        model: ModelConfig,
+    },
+    Unmanaged,
+}
+
+/// 按显式模型 ID 解析本地供应商/模型；未知模型、Auto 与官方模型一律归 `Unmanaged`，
+/// 并由调用方走官方透传（不隐式换供应商）。
+fn resolve_local_run(
+    state: &AppState,
+    run: &agent::AgentRunRequest,
+    client_protocol: &str,
+    window_type: &str,
+    checkpoint_state: Option<Vec<u8>>,
+) -> Result<LocalRunResolution, AppError> {
+    let model_id = run
+        .requested_model
+        .as_ref()
+        .map(|model| model.model_id.as_str())
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            run.model_details
+                .as_ref()
+                .map(|model| model.model_id.as_str())
+                .filter(|id| !id.is_empty())
+        });
+    let Some(model_id) = model_id else {
+        return Ok(LocalRunResolution::Unmanaged);
+    };
+    let config = state.config.load()?;
+    let Some((provider, model)) = config.find_model(model_id) else {
+        return Ok(LocalRunResolution::Unmanaged);
+    };
+    let mut model = model.clone();
+    if let Some(requested) = run.requested_model.as_ref() {
+        apply_requested_parameters(&mut model, requested);
+    }
+    let Some(api_key) = state.resolve_api_key(&provider.id) else {
+        return Ok(LocalRunResolution::MissingCredentials {
+            provider: provider.clone(),
+            model,
+        });
+    };
+    Ok(LocalRunResolution::Ready(LocalRun {
+        provider: provider.clone(),
+        model: model.clone(),
+        messages: run::build_messages(run),
+        tools: run::tool_definitions_for(run),
+        mcp_tools: run
+            .mcp_tools
+            .as_ref()
+            .map(|tools| tools.mcp_tools.clone())
+            .unwrap_or_default(),
+        workspace_root: run::workspace_root_for(run),
+        api_key,
+        client_protocol: client_protocol.to_string(),
+        conversation_id: run.conversation_id.clone(),
+        checkpoint_state,
+        feature: "agent".to_string(),
+        window_type: window_type.to_string(),
+    }))
+}
+
 fn route_bidi(
     state: &AppState,
     body: &[u8],
@@ -1082,25 +1150,19 @@ fn route_bidi(
             BidiDecision::Forward
         });
     };
-    let model_id = run
-        .requested_model
-        .as_ref()
-        .map(|model| model.model_id.as_str())
-        .filter(|id| !id.is_empty())
-        .or_else(|| {
-            run.model_details
-                .as_ref()
-                .map(|model| model.model_id.as_str())
-                .filter(|id| !id.is_empty())
-        });
-    let config = state.config.load()?;
-    if let Some((provider, model)) = model_id.and_then(|id| config.find_model(id)) {
-        let mut model = model.clone();
-        if let Some(requested) = run.requested_model.as_ref() {
-            apply_requested_parameters(&mut model, requested);
+    match resolve_local_run(
+        state,
+        &run,
+        client_protocol,
+        window_type,
+        checkpoint_state,
+    )? {
+        LocalRunResolution::Ready(local_run) => {
+            state.hub.insert_local(request_id, local_run);
+            Ok(BidiDecision::Local)
         }
-        let mut record = DiagnosticRecord::new("chat", "missing_credentials");
-        let Some(api_key) = state.resolve_api_key(&provider.id) else {
+        LocalRunResolution::MissingCredentials { provider, model } => {
+            let mut record = DiagnosticRecord::new("chat", "missing_credentials");
             record.request_source = "cursor_official".into();
             record.provider_id = Some(provider.id.clone());
             record.provider_name = Some(provider.name.clone());
@@ -1112,33 +1174,13 @@ fn route_bidi(
             record.detail = Some("provider credential is missing; request forwarded to Cursor upstream".into());
             state.diagnostics.append(&record);
             state.hub.mark_upstream(request_id);
-            return Ok(BidiDecision::Forward);
-        };
-        state.hub.insert_local(
-            request_id,
-            LocalRun {
-                provider: provider.clone(),
-                model: model.clone(),
-                messages: run::build_messages(&run),
-                tools: run::tool_definitions_for(&run),
-                mcp_tools: run
-                    .mcp_tools
-                    .as_ref()
-                    .map(|tools| tools.mcp_tools.clone())
-                    .unwrap_or_default(),
-                workspace_root: run::workspace_root_for(&run),
-                api_key,
-                client_protocol: client_protocol.to_string(),
-                conversation_id: run.conversation_id.clone(),
-                checkpoint_state,
-                feature: features::classify_feature("/aiserver.v1.BidiService/BidiAppend").to_string(),
-                window_type: window_type.to_string(),
-            },
-        );
-        return Ok(BidiDecision::Local);
+            Ok(BidiDecision::Forward)
+        }
+        LocalRunResolution::Unmanaged => {
+            state.hub.mark_upstream(request_id);
+            Ok(BidiDecision::Forward)
+        }
     }
-    state.hub.mark_upstream(request_id);
-    Ok(BidiDecision::Forward)
 }
 
 async fn run_sse(State(state): State<Arc<AppState>>, request: Request<Body>) -> Response<Body> {
@@ -1176,7 +1218,7 @@ async fn run_sse(State(state): State<Arc<AppState>>, request: Request<Body>) -> 
         _ => None,
     };
     if let Some((run, followup_rx)) = local {
-        return local_run_response(&state, run, id.request_id.clone(), followup_rx);
+        return local_run_response(Arc::clone(&state), run, id.request_id.clone(), followup_rx);
     }
     {
         // 上游会话，或等不到对应的 BidiAppend：交回真实上游处理。
@@ -1218,16 +1260,13 @@ fn window_type_from_headers(user_agent: Option<&str>) -> String {
 }
 
 fn local_run_response(
-    state: &AppState,
+    state: Arc<AppState>,
     run: LocalRun,
     request_id: String,
     followup_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> Response<Body> {
     let (tx, mut rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(64);
     let http = state.http.clone();
-    let db = state.db.clone();
-    let diagnostics_log = state.diagnostics.clone();
-    let sessions = state.sessions.clone();
     let hub = state.hub.clone();
     let network_preference = state.network_preference();
     tokio::spawn(async move {
@@ -1247,65 +1286,7 @@ fn local_run_response(
             )
             .await;
         hub.finish_active(&request_id);
-        let outcome = report.outcome.as_ref();
-        let result = if report.cancelled {
-            "cancelled"
-        } else if report.error.is_some() {
-            "error"
-        } else {
-            "ok"
-        };
-        let mut record = DiagnosticRecord::new("client_request", result);
-        record.provider_id = Some(run.provider.id.clone());
-        record.provider_name = Some(run.provider.name.clone());
-        record.protocol = Some(run.provider.protocol.as_str().to_string());
-        record.model_id = Some(run.model.id.clone());
-        record.upstream_model = Some(run.model.upstream_model.clone());
-        record.network_preference = network_preference;
-        record.upstream_protocol = outcome
-            .and_then(|value| value.upstream_protocol.clone())
-            .unwrap_or_else(|| "unknown".to_string());
-        record.client_protocol = run.client_protocol.clone();
-        record.request_source = "byok".into();
-        record.error_kind = report.error.as_ref().map(|error| error.kind.to_string());
-        record.http_status = Some(report.status_code());
-        record.input_tokens = outcome.and_then(|value| value.input_tokens);
-        record.output_tokens = outcome.and_then(|value| value.output_tokens);
-        record.cache_read_tokens = outcome.and_then(|value| value.cache_read_tokens);
-        record.cache_creation_tokens = outcome.and_then(|value| value.cache_creation_tokens);
-        record.duration_ms = Some(report.duration_ms);
-        record.detail = report
-            .error
-            .as_ref()
-            .map(|error| diagnostics::redact_detail(&error.message));
-        diagnostics_log.append(&record);
-        if let Some(db) = &db {
-            usage::record_client_request(db, &run, &report, &request_id);
-        }
-        if let Some(conv) = run.conversation_id.as_deref() {
-            // 长会话状态只保存在内存：记录本轮用户输入/最终回答并自动压缩 + checkpoint。
-            let user_text = run
-                .messages
-                .iter()
-                .rev()
-                .find(|message| message.role == "user")
-                .map(|message| message.text_content())
-                .unwrap_or_default();
-            let user_text: String = user_text.chars().take(4_000).collect();
-            let reply_text: String = report.final_text.chars().take(8_000).collect();
-            if !user_text.is_empty() {
-                sessions.record_turn(conv, "user", &user_text);
-            }
-            if !reply_text.is_empty() {
-                sessions.record_turn(conv, "assistant", &reply_text);
-            }
-            sessions.with_session(conv, |state| {
-                if state.turns.len() >= 120 {
-                    state.save_checkpoint("auto");
-                    state.compact(40);
-                }
-            });
-        }
+        finalize_local_run(&state, &run, &request_id, &report, network_preference);
     });
     let stream = async_stream::stream! {
         while let Some(item) = rx.recv().await {
@@ -1321,6 +1302,664 @@ fn local_run_response(
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     headers.insert("connect-protocol-version", HeaderValue::from_static("1"));
     response
+}
+
+/// 本地 Run 结束后的统一收尾：脱敏诊断 + 复用 CCS `proxy_request_logs` 用量记录 +
+/// 内存长会话（不落盘对话正文）。HTTP Connect 流与 `/agent/v1/run` WebSocket 共用。
+fn finalize_local_run(
+    state: &AppState,
+    run: &LocalRun,
+    request_id: &str,
+    report: &run::RunReport,
+    network_preference: String,
+) {
+    let outcome = report.outcome.as_ref();
+    let result = if report.cancelled {
+        "cancelled"
+    } else if report.error.is_some() {
+        "error"
+    } else {
+        "ok"
+    };
+    let mut record = DiagnosticRecord::new("client_request", result);
+    record.provider_id = Some(run.provider.id.clone());
+    record.provider_name = Some(run.provider.name.clone());
+    record.protocol = Some(run.provider.protocol.as_str().to_string());
+    record.model_id = Some(run.model.id.clone());
+    record.upstream_model = Some(run.model.upstream_model.clone());
+    record.network_preference = network_preference;
+    record.upstream_protocol = outcome
+        .and_then(|value| value.upstream_protocol.clone())
+        .unwrap_or_else(|| "unknown".to_string());
+    record.client_protocol = run.client_protocol.clone();
+    record.request_source = "byok".into();
+    record.error_kind = report.error.as_ref().map(|error| error.kind.to_string());
+    record.http_status = Some(report.status_code());
+    record.input_tokens = outcome.and_then(|value| value.input_tokens);
+    record.output_tokens = outcome.and_then(|value| value.output_tokens);
+    record.cache_read_tokens = outcome.and_then(|value| value.cache_read_tokens);
+    record.cache_creation_tokens = outcome.and_then(|value| value.cache_creation_tokens);
+    record.duration_ms = Some(report.duration_ms);
+    record.detail = report
+        .error
+        .as_ref()
+        .map(|error| diagnostics::redact_detail(&error.message));
+    state.diagnostics.append(&record);
+    if let Some(db) = &state.db {
+        usage::record_client_request(db, run, report, request_id);
+    }
+    if let Some(conv) = run.conversation_id.as_deref() {
+        // 长会话状态只保存在内存：记录本轮用户输入/最终回答并自动压缩 + checkpoint。
+        let user_text = run
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "user")
+            .map(|message| message.text_content())
+            .unwrap_or_default();
+        let user_text: String = user_text.chars().take(4_000).collect();
+        let reply_text: String = report.final_text.chars().take(8_000).collect();
+        if !user_text.is_empty() {
+            state.sessions.record_turn(conv, "user", &user_text);
+        }
+        if !reply_text.is_empty() {
+            state.sessions.record_turn(conv, "assistant", &reply_text);
+        }
+        state.sessions.with_session(conv, |session| {
+            if session.turns.len() >= 120 {
+                session.save_checkpoint("auto");
+                session.compact(40);
+            }
+        });
+    }
+}
+
+// ---- /agent/v1/run WebSocket（Cursor 3.36.4 新版 Agent 传输） ----
+
+const AGENT_WS_PROTOCOL_RUN: &str = "cursor-agent-v1";
+const AGENT_WS_PROTOCOL_PRECONNECT: &str = "cursor-agent-preconnect-v1";
+
+enum WsOut {
+    Frame(Bytes),
+    Finished { request_id: String },
+}
+
+struct PendingWsRun {
+    identity: proto::agent_ws::AgentWebSocketRunIdentity,
+    headers: Vec<proto::agent_ws::AgentWebSocketHeader>,
+}
+
+struct ActiveWsRun {
+    run_id: String,
+    request_id: String,
+    cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+async fn agent_run_ws(
+    State(state): State<Arc<AppState>>,
+    handshake_headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response<Body> {
+    state.counters.record_agent_v1_run();
+    ws.protocols([AGENT_WS_PROTOCOL_RUN, AGENT_WS_PROTOCOL_PRECONNECT])
+        .max_message_size(MAX_BODY)
+        .on_upgrade(move |socket| async move {
+            state.counters.record_agent_v1_run_upgrade();
+            let mut record = DiagnosticRecord::new("agent_ws_upgrade", "ok");
+            record.request_source = "local".into();
+            record.detail = Some("GET /agent/v1/run WebSocket upgraded (payload not logged)".into());
+            state.diagnostics.append(&record);
+            handle_agent_ws(state, socket, handshake_headers).await;
+        })
+}
+
+fn ws_server_frame(frame: proto::agent_ws::AgentWebSocketServerFrame) -> Bytes {
+    Bytes::from(frame.encode_to_vec())
+}
+
+fn ws_send(out_tx: &mpsc::UnboundedSender<WsOut>, frame: proto::agent_ws::AgentWebSocketServerFrame) {
+    let _ = out_tx.send(WsOut::Frame(ws_server_frame(frame)));
+}
+
+fn ws_hello_frame() -> proto::agent_ws::AgentWebSocketServerFrame {
+    use proto::agent_ws::*;
+    let hello = AgentWebSocketHello {
+        protocol_version: PROTOCOL_V1,
+    };
+    AgentWebSocketServerFrame {
+        frame: Some(
+            proto::agent_ws::agent_web_socket_server_frame::Frame::Hello(hello),
+        ),
+    }
+}
+
+fn ws_reject_frame(
+    identity: proto::agent_ws::AgentWebSocketRunIdentity,
+    code: i32,
+    message: &str,
+) -> proto::agent_ws::AgentWebSocketServerFrame {
+    use proto::agent_ws::*;
+    AgentWebSocketServerFrame {
+        frame: Some(
+            proto::agent_ws::agent_web_socket_server_frame::Frame::RunRejected(AgentWebSocketRunRejected {
+                identity: Some(identity),
+                error: Some(AgentWebSocketConnectError {
+                    code,
+                    raw_message: message.to_string(),
+                    metadata: Vec::new(),
+                    details: Vec::new(),
+                }),
+            }),
+        ),
+    }
+}
+
+fn ws_run_end_frame(
+    identity: proto::agent_ws::AgentWebSocketRunIdentity,
+    error: Option<proto::agent_ws::AgentWebSocketConnectError>,
+) -> proto::agent_ws::AgentWebSocketServerFrame {
+    use proto::agent_ws::*;
+    AgentWebSocketServerFrame {
+        frame: Some(
+            proto::agent_ws::agent_web_socket_server_frame::Frame::RunEnd(AgentWebSocketRunEnd {
+                identity: Some(identity),
+                trailers: Vec::new(),
+                error,
+            }),
+        ),
+    }
+}
+
+fn ws_header_value(
+    headers: &[proto::agent_ws::AgentWebSocketHeader],
+    name: &str,
+) -> Option<String> {
+    headers
+        .iter()
+        .find(|header| header.name.eq_ignore_ascii_case(name))
+        .map(|header| header.value.clone())
+}
+
+fn split_connect_frame(bytes: &[u8]) -> Option<(u8, &[u8])> {
+    if bytes.len() < 5 {
+        return None;
+    }
+    let flags = bytes[0];
+    let len = u32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]) as usize;
+    if bytes.len() < 5 + len {
+        return None;
+    }
+    Some((flags, &bytes[5..5 + len]))
+}
+
+fn ws_connect_code(name: &str) -> i32 {
+    use proto::agent_ws::*;
+    match name.to_ascii_lowercase().as_str() {
+        "cancelled" | "canceled" => CODE_CANCELED,
+        "unknown" => CODE_UNKNOWN,
+        "invalid_argument" => CODE_INVALID_ARGUMENT,
+        "deadline_exceeded" => CODE_DEADLINE_EXCEEDED,
+        "not_found" => CODE_NOT_FOUND,
+        "already_exists" => CODE_ALREADY_EXISTS,
+        "permission_denied" => CODE_PERMISSION_DENIED,
+        "resource_exhausted" => CODE_RESOURCE_EXHAUSTED,
+        "failed_precondition" => CODE_FAILED_PRECONDITION,
+        "aborted" => CODE_ABORTED,
+        "out_of_range" => CODE_OUT_OF_RANGE,
+        "unimplemented" => CODE_UNIMPLEMENTED,
+        "unavailable" => CODE_UNAVAILABLE,
+        "data_loss" => CODE_DATA_LOSS,
+        "unauthenticated" => CODE_UNAUTHENTICATED,
+        _ => CODE_INTERNAL,
+    }
+}
+
+fn ws_error_from_end_stream(payload: &[u8]) -> Option<proto::agent_ws::AgentWebSocketConnectError> {
+    use proto::agent_ws::*;
+    let value: Value = serde_json::from_slice(payload).ok()?;
+    let error = value.get("error")?;
+    let code_name = error.get("code").and_then(Value::as_str).unwrap_or("internal");
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("local run failed")
+        .to_string();
+    Some(AgentWebSocketConnectError {
+        code: ws_connect_code(code_name),
+        raw_message: message,
+        metadata: Vec::new(),
+        details: Vec::new(),
+    })
+}
+
+async fn handle_agent_ws(state: Arc<AppState>, socket: WebSocket, handshake_headers: HeaderMap) {
+    use proto::agent_ws::*;
+
+    let (mut sink, mut stream) = socket.split();
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<WsOut>();
+    let client_protocol = handshake_headers
+        .get(CLIENT_PROTOCOL_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("http/1.1")
+        .to_string();
+    let handshake_ua = handshake_headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string());
+    let mut hello_received = false;
+    let mut pending: Option<PendingWsRun> = None;
+    let mut active: Option<ActiveWsRun> = None;
+
+    loop {
+        tokio::select! {
+            incoming = stream.next() => {
+                let Some(item) = incoming else { break; };
+                let Ok(message) = item else { break; };
+                let payload = match message {
+                    WsMessage::Binary(bytes) => bytes,
+                    WsMessage::Close(_) => break,
+                    WsMessage::Ping(_) | WsMessage::Pong(_) | WsMessage::Text(_) => continue,
+                };
+                let Ok(client_frame) = AgentWebSocketClientFrame::decode(payload.as_ref()) else {
+                    continue;
+                };
+                match client_frame.frame {
+                    Some(agent_web_socket_client_frame::Frame::Hello(hello)) => {
+                        if hello.protocol_version != PROTOCOL_V1 {
+                            let _ = sink.send(WsMessage::Close(None)).await;
+                            break;
+                        }
+                        hello_received = true;
+                        ws_send(&out_tx, ws_hello_frame());
+                    }
+                    Some(agent_web_socket_client_frame::Frame::RunStart(start)) => {
+                        let Some(identity) = start.identity else { continue; };
+                        if !hello_received
+                            || identity.run_id.is_empty()
+                            || identity.request_id.is_empty()
+                        {
+                            ws_send(
+                                &out_tx,
+                                ws_reject_frame(
+                                    identity,
+                                    CODE_FAILED_PRECONDITION,
+                                    "Agent WebSocket run_start before hello or missing identity",
+                                ),
+                            );
+                            continue;
+                        }
+                        if active.is_some() {
+                            ws_send(
+                                &out_tx,
+                                ws_reject_frame(
+                                    identity,
+                                    CODE_FAILED_PRECONDITION,
+                                    "another run is active on this WebSocket",
+                                ),
+                            );
+                            continue;
+                        }
+                        pending = Some(PendingWsRun {
+                            identity,
+                            headers: start.headers,
+                        });
+                    }
+                    Some(agent_web_socket_client_frame::Frame::ClientMessage(message)) => {
+                        if let Some(pending_run) = pending.as_ref() {
+                            if message.run_id != pending_run.identity.run_id {
+                                continue;
+                            }
+                            let pending_run = pending.take().expect("pending run checked");
+                            if message.sequence != 0 {
+                                ws_send(
+                                    &out_tx,
+                                    ws_reject_frame(
+                                        pending_run.identity,
+                                        CODE_INVALID_ARGUMENT,
+                                        "first Agent WebSocket client message must have sequence 0",
+                                    ),
+                                );
+                                continue;
+                            }
+                            start_ws_run(
+                                &state,
+                                &out_tx,
+                                pending_run,
+                                message.message,
+                                &handshake_ua,
+                                &client_protocol,
+                                &mut active,
+                            );
+                            continue;
+                        }
+                        if let Some(current) = active.as_ref() {
+                            if current.run_id == message.run_id {
+                                let _ = state
+                                    .hub
+                                    .route_followup(&current.request_id, &message.message);
+                            }
+                        }
+                    }
+                    Some(agent_web_socket_client_frame::Frame::HalfClose(half_close)) => {
+                        // 本地 Run 不需要半关闭信号；保持连接以便接收后续客户端消息。
+                        let _ = half_close;
+                    }
+                    Some(agent_web_socket_client_frame::Frame::CancelRun(cancel)) => {
+                        if let Some(current) = active.as_mut() {
+                            if current.run_id == cancel.run_id {
+                                if let Some(signal) = current.cancel.take() {
+                                    let _ = signal.send(());
+                                }
+                            }
+                        } else if let Some(pending_run) = pending.take() {
+                            if pending_run.identity.run_id == cancel.run_id {
+                                ws_send(
+                                    &out_tx,
+                                    ws_reject_frame(
+                                        pending_run.identity,
+                                        CODE_CANCELED,
+                                        "run cancelled before start",
+                                    ),
+                                );
+                            } else {
+                                pending = Some(pending_run);
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+            outgoing = out_rx.recv() => {
+                match outgoing {
+                    Some(WsOut::Frame(bytes)) => {
+                        if sink.send(WsMessage::Binary(bytes.to_vec())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(WsOut::Finished { request_id }) => {
+                        if active.as_ref().is_some_and(|current| current.request_id == request_id) {
+                            active = None;
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+
+    if let Some(current) = active.take() {
+        current.task.abort();
+        state.hub.finish_active(&current.request_id);
+        state.hub.remove(&current.request_id);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_ws_run(
+    state: &Arc<AppState>,
+    out_tx: &mpsc::UnboundedSender<WsOut>,
+    pending: PendingWsRun,
+    first_message: Vec<u8>,
+    handshake_ua: &Option<String>,
+    client_protocol: &str,
+    active: &mut Option<ActiveWsRun>,
+) {
+    use proto::agent_ws::*;
+
+    let identity = pending.identity;
+    let message = match agent::AgentClientMessage::decode(first_message.as_slice()) {
+        Ok(message) => message,
+        Err(_) => {
+            ws_send(
+                out_tx,
+                ws_reject_frame(
+                    identity,
+                    CODE_INVALID_ARGUMENT,
+                    "decode AgentClientMessage failed",
+                ),
+            );
+            return;
+        }
+    };
+    let Some(agent::agent_client_message::Message::RunRequest(run_request)) = message.message else {
+        ws_send(
+            out_tx,
+            ws_reject_frame(
+                identity,
+                CODE_INVALID_ARGUMENT,
+                "first Agent WebSocket client message must be RunRequest",
+            ),
+        );
+        return;
+    };
+    let window_ua = ws_header_value(&pending.headers, "user-agent").or_else(|| handshake_ua.clone());
+    let window_type =
+        features::classify_window("/agent/v1/run", window_ua.as_deref()).to_string();
+    let checkpoint_state = proto::extract_len_field(&first_message, 1)
+        .and_then(|run_request| proto::extract_len_field(&run_request, 1));
+    let resolution = match resolve_local_run(
+        state,
+        &run_request,
+        client_protocol,
+        &window_type,
+        checkpoint_state,
+    ) {
+        Ok(resolution) => resolution,
+        Err(error) => {
+            ws_send(
+                out_tx,
+                ws_reject_frame(
+                    identity,
+                    CODE_INTERNAL,
+                    &diagnostics::redact_detail(&error.to_string()),
+                ),
+            );
+            return;
+        }
+    };
+    let run = match resolution {
+        LocalRunResolution::Ready(run) => run,
+        LocalRunResolution::MissingCredentials { .. } => {
+            ws_send(
+                out_tx,
+                ws_reject_frame(
+                    identity,
+                    CODE_FAILED_PRECONDITION,
+                    "provider credential is missing; falling back to HTTP transport",
+                ),
+            );
+            return;
+        }
+        LocalRunResolution::Unmanaged => {
+            ws_send(
+                out_tx,
+                ws_reject_frame(
+                    identity,
+                    CODE_UNIMPLEMENTED,
+                    "not a local model run; falling back to HTTP transport",
+                ),
+            );
+            return;
+        }
+    };
+
+    let request_id = identity.request_id.clone();
+    state.hub.insert_local(request_id.clone(), run);
+    let Some((run, followup_rx)) = state.hub.activate_local(&request_id) else {
+        ws_send(
+            out_tx,
+            ws_reject_frame(
+                identity,
+                CODE_INTERNAL,
+                "local run could not be activated",
+            ),
+        );
+        return;
+    };
+    let accepted = AgentWebSocketServerFrame {
+        frame: Some(agent_web_socket_server_frame::Frame::RunAccepted(
+            AgentWebSocketRunAccepted {
+                identity: Some(identity.clone()),
+                headers: Vec::new(),
+            },
+        )),
+    };
+    ws_send(out_tx, accepted);
+
+    let (frame_tx, mut frame_rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(64);
+    let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+    let state_for_task = Arc::clone(state);
+    let out_tx_for_task = out_tx.clone();
+    let identity_for_task = identity.clone();
+    let run_id = identity.run_id.clone();
+    let request_id_for_task = request_id.clone();
+    let task = tokio::spawn(async move {
+        let started = Instant::now();
+        let network_preference = state_for_task.network_preference();
+        let end_sent = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let run_fut = run::drive_local_run(
+            &state_for_task.http,
+            &run.provider,
+            &run.model,
+            &run.api_key,
+            &run.messages,
+            &run.tools,
+            &run.mcp_tools,
+            run.workspace_root.as_deref(),
+            run.checkpoint_state.as_deref(),
+            Some(followup_rx),
+            frame_tx,
+        );
+        let convert_fut = async {
+            let mut sequence = 0i64;
+            while let Some(item) = frame_rx.recv().await {
+                let bytes = match item {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        if !end_sent.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                            ws_send(
+                                &out_tx_for_task,
+                                ws_run_end_frame(
+                                    identity_for_task.clone(),
+                                    Some(AgentWebSocketConnectError {
+                                        code: CODE_INTERNAL,
+                                        raw_message: format!("local run stream error: {error}"),
+                                        metadata: Vec::new(),
+                                        details: Vec::new(),
+                                    }),
+                                ),
+                            );
+                        }
+                        break;
+                    }
+                };
+                let Some((flags, payload)) = split_connect_frame(&bytes) else {
+                    continue;
+                };
+                if flags & proto::END_STREAM_FLAG != 0 {
+                    if !end_sent.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                        ws_send(
+                            &out_tx_for_task,
+                            ws_run_end_frame(identity_for_task.clone(), ws_error_from_end_stream(payload)),
+                        );
+                    }
+                    break;
+                }
+                let frame = AgentWebSocketServerFrame {
+                    frame: Some(agent_web_socket_server_frame::Frame::ServerMessage(
+                        AgentWebSocketServerMessage {
+                            run_id: run_id.clone(),
+                            sequence,
+                            message: payload.to_vec(),
+                        },
+                    )),
+                };
+                sequence += 1;
+                if out_tx_for_task
+                    .send(WsOut::Frame(ws_server_frame(frame)))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        };
+        let joined = async { tokio::join!(run_fut, convert_fut) };
+        tokio::pin!(joined);
+        let mut report: Option<run::RunReport> = None;
+        let mut cancelled = false;
+        tokio::select! {
+            (finished, _) = &mut joined => {
+                report = Some(finished);
+            }
+            _ = &mut cancel_rx => {
+                cancelled = true;
+                report = Some(run::RunReport {
+                    outcome: None,
+                    error: Some(super::adapters::AdapterError::cancelled()),
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    first_token_ms: None,
+                    cancelled: true,
+                    final_text: String::new(),
+                });
+                if !end_sent.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    ws_send(
+                        &out_tx_for_task,
+                        ws_run_end_frame(
+                            identity_for_task.clone(),
+                            Some(AgentWebSocketConnectError {
+                                code: CODE_CANCELED,
+                                raw_message: "request cancelled".into(),
+                                metadata: Vec::new(),
+                                details: Vec::new(),
+                            }),
+                        ),
+                    );
+                }
+            }
+        }
+        let report = report.unwrap_or_else(|| run::RunReport {
+            outcome: None,
+            error: Some(super::adapters::AdapterError::protocol(
+                "local run finished without a report",
+            )),
+            duration_ms: started.elapsed().as_millis() as u64,
+            first_token_ms: None,
+            cancelled,
+            final_text: String::new(),
+        });
+        if !end_sent.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            ws_send(
+                &out_tx_for_task,
+                ws_run_end_frame(
+                    identity_for_task.clone(),
+                    Some(AgentWebSocketConnectError {
+                        code: CODE_INTERNAL,
+                        raw_message: "local run ended without a terminal frame".into(),
+                        metadata: Vec::new(),
+                        details: Vec::new(),
+                    }),
+                ),
+            );
+        }
+        state_for_task.hub.finish_active(&request_id_for_task);
+        finalize_local_run(
+            &state_for_task,
+            &run,
+            &request_id_for_task,
+            &report,
+            network_preference,
+        );
+        let _ = out_tx_for_task.send(WsOut::Finished {
+            request_id: request_id_for_task,
+        });
+    });
+    *active = Some(ActiveWsRun {
+        run_id: identity.run_id,
+        request_id,
+        cancel: Some(cancel_tx),
+        task,
+    });
 }
 
 // ---- 透传上游 ----
@@ -1635,7 +2274,7 @@ mod tests {
             ..GatewayConfig::default()
         };
         store.save(&config).unwrap();
-        let mut state = AppState::new(store).unwrap();
+        let mut state = AppState::new(store).unwrap().with_db(Database::memory().unwrap());
         state.injected_credentials = Some(HashMap::from([(
             "p1".to_string(),
             "sk-test".to_string(),
@@ -2321,5 +2960,340 @@ mod tests {
         assert_eq!(counters.account_stripe_free_hits, 1);
         assert_eq!(counters.account_free_cache_hits, 0);
         gateway.abort();
+    }
+
+    // ---- F3：/agent/v1/run WebSocket 握手与本地流式 ----
+
+    type TestWs = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    async fn ws_send_frame(
+        ws: &mut TestWs,
+        frame: proto::agent_ws::AgentWebSocketClientFrame,
+    ) {
+        ws.send(tokio_tungstenite::tungstenite::Message::Binary(
+            frame.encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+    }
+
+    async fn ws_recv_frame(ws: &mut TestWs) -> proto::agent_ws::AgentWebSocketServerFrame {
+        loop {
+            let message = ws.next().await.unwrap().unwrap();
+            match message {
+                tokio_tungstenite::tungstenite::Message::Binary(data) => {
+                    return proto::agent_ws::AgentWebSocketServerFrame::decode(data.as_ref())
+                        .unwrap()
+                }
+                tokio_tungstenite::tungstenite::Message::Ping(_)
+                | tokio_tungstenite::tungstenite::Message::Pong(_) => continue,
+                other => panic!("unexpected websocket message: {other:?}"),
+            }
+        }
+    }
+
+    async fn ws_connect(
+        backend: std::net::SocketAddr,
+        protocol: &str,
+    ) -> (TestWs, tokio_tungstenite::tungstenite::handshake::client::Response) {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://{backend}/agent/v1/run")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            "sec-websocket-protocol",
+            protocol.parse().unwrap(),
+        );
+        request.headers_mut().insert(
+            CLIENT_PROTOCOL_HEADER,
+            "http/1.1".parse().unwrap(),
+        );
+        tokio_tungstenite::connect_async(request).await.unwrap()
+    }
+
+    fn ws_client_hello() -> proto::agent_ws::AgentWebSocketClientFrame {
+        use proto::agent_ws::*;
+        AgentWebSocketClientFrame {
+            frame: Some(agent_web_socket_client_frame::Frame::Hello(
+                AgentWebSocketHello {
+                    protocol_version: PROTOCOL_V1,
+                },
+            )),
+        }
+    }
+
+    fn ws_run_start(
+        run_id: &str,
+        request_id: &str,
+    ) -> proto::agent_ws::AgentWebSocketClientFrame {
+        use proto::agent_ws::*;
+        AgentWebSocketClientFrame {
+            frame: Some(agent_web_socket_client_frame::Frame::RunStart(
+                AgentWebSocketRunStart {
+                    identity: Some(AgentWebSocketRunIdentity {
+                        run_id: run_id.into(),
+                        request_id: request_id.into(),
+                    }),
+                    headers: vec![AgentWebSocketHeader {
+                        name: "user-agent".into(),
+                        value: "Cursor/3.36.4".into(),
+                    }],
+                },
+            )),
+        }
+    }
+
+    fn ws_client_run_message(
+        run_id: &str,
+        model_id: &str,
+    ) -> proto::agent_ws::AgentWebSocketClientFrame {
+        use proto::agent_ws::*;
+        let run_request = agent::AgentRunRequest {
+            conversation_state: None,
+            custom_system_prompt: None,
+            mcp_tools: None,
+            action: Some(agent::ConversationAction {
+                action: Some(agent::conversation_action::Action::UserMessageAction(
+                    agent::UserMessageAction {
+                        user_message: Some(agent::UserMessage {
+                            text: "hi".into(),
+                            message_id: String::new(),
+                        }),
+                        conversation_history: None,
+                        request_context: None,
+                        prepend_user_messages: Vec::new(),
+                    },
+                )),
+            }),
+            model_details: None,
+            requested_model: Some(agent::RequestedModel {
+                model_id: model_id.into(),
+                max_mode: false,
+                parameters: Vec::new(),
+            }),
+            conversation_id: Some("conv-ws".into()),
+        };
+        let payload = agent::AgentClientMessage {
+            message: Some(agent::agent_client_message::Message::RunRequest(
+                run_request,
+            )),
+        }
+        .encode_to_vec();
+        AgentWebSocketClientFrame {
+            frame: Some(agent_web_socket_client_frame::Frame::ClientMessage(
+                AgentWebSocketClientMessage {
+                    run_id: run_id.into(),
+                    sequence: 0,
+                    message: payload,
+                },
+            )),
+        }
+    }
+
+    async fn ws_mock_provider() -> std::net::SocketAddr {
+        let provider_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let provider_addr = provider_listener.local_addr().unwrap();
+        let provider_app = Router::new().route(
+            "/v1/chat/completions",
+            axum_post(|| async {
+                let body = concat!(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"world\"},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\n",
+                    "data: [DONE]\n\n"
+                );
+                ([("content-type", "text/event-stream")], body)
+            }),
+        );
+        tokio::spawn(async move {
+            let _ = axum::serve(provider_listener, provider_app).await;
+        });
+        provider_addr
+    }
+
+    #[tokio::test]
+    async fn agent_ws_handshake_and_local_run_streams_server_frames() {
+        use proto::agent_ws::*;
+        let provider_addr = ws_mock_provider().await;
+        let dir = tempfile::tempdir().unwrap();
+        let state = provider_state(dir.path(), format!("http://{provider_addr}/v1"));
+        let backend_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backend_addr = backend_listener.local_addr().unwrap();
+        let app = router(state.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(backend_listener, app).await;
+        });
+
+        let (mut ws, response) = ws_connect(backend_addr, AGENT_WS_PROTOCOL_RUN).await;
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+        assert_eq!(
+            response.headers().get("sec-websocket-protocol").unwrap(),
+            AGENT_WS_PROTOCOL_RUN
+        );
+
+        ws_send_frame(&mut ws, ws_client_hello()).await;
+        let hello = ws_recv_frame(&mut ws).await;
+        match hello.frame {
+            Some(agent_web_socket_server_frame::Frame::Hello(hello)) => {
+                assert_eq!(hello.protocol_version, PROTOCOL_V1);
+            }
+            other => panic!("expected server hello, got {other:?}"),
+        }
+
+        ws_send_frame(&mut ws, ws_run_start("run-ws-1", "req-ws-1")).await;
+        ws_send_frame(&mut ws, ws_client_run_message("run-ws-1", "ccswitch-mock")).await;
+
+        let mut accepted = false;
+        let mut sequence = 0i64;
+        let mut text = String::new();
+        let mut turn_ended = false;
+        let mut ended = false;
+        for _ in 0..64 {
+            let frame = tokio::time::timeout(Duration::from_secs(10), ws_recv_frame(&mut ws))
+                .await
+                .unwrap();
+            match frame.frame {
+                Some(agent_web_socket_server_frame::Frame::RunAccepted(accept)) => {
+                    let identity = accept.identity.unwrap();
+                    assert_eq!(identity.run_id, "run-ws-1");
+                    assert_eq!(identity.request_id, "req-ws-1");
+                    accepted = true;
+                }
+                Some(agent_web_socket_server_frame::Frame::ServerMessage(message)) => {
+                    assert!(accepted, "RunAccepted must precede server messages");
+                    assert_eq!(message.run_id, "run-ws-1");
+                    assert_eq!(message.sequence, sequence);
+                    sequence += 1;
+                    let decoded = agent::AgentServerMessage::decode(message.message.as_slice()).unwrap();
+                    if let Some(agent::agent_server_message::Message::InteractionUpdate(update)) =
+                        decoded.message
+                    {
+                        match update.message {
+                            Some(agent::interaction_update::Message::TextDelta(delta)) => {
+                                text.push_str(&delta.text)
+                            }
+                            Some(agent::interaction_update::Message::TurnEnded(update)) => {
+                                turn_ended = true;
+                                assert_eq!(update.input_tokens, Some(5));
+                                assert_eq!(update.output_tokens, Some(2));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Some(agent_web_socket_server_frame::Frame::RunEnd(end)) => {
+                    let identity = end.identity.unwrap();
+                    assert_eq!(identity.run_id, "run-ws-1");
+                    assert_eq!(identity.request_id, "req-ws-1");
+                    assert!(end.error.is_none(), "unexpected run error: {:?}", end.error);
+                    ended = true;
+                    break;
+                }
+                Some(other) => panic!("unexpected server frame: {other:?}"),
+                None => panic!("empty server frame"),
+            }
+        }
+        assert!(accepted);
+        assert!(sequence > 0);
+        assert_eq!(text, "Hello world");
+        assert!(turn_ended);
+        assert!(ended);
+
+        let counters = state.counters.snapshot();
+        assert_eq!(counters.agent_v1_run_requests, 1);
+        assert_eq!(counters.agent_v1_run_ws_upgrades, 1);
+        assert_eq!(counters.ws_404_responses, 0);
+        let records = state.diagnostics.list(20);
+        assert!(records
+            .iter()
+            .any(|record| record.kind == "agent_ws_upgrade" && record.result == "ok"));
+        let record = records
+            .iter()
+            .rev()
+            .find(|record| record.kind == "client_request")
+            .expect("client_request diagnostic record");
+        assert_eq!(record.request_source, "byok");
+        assert_eq!(record.result, "ok");
+        assert_eq!(record.model_id.as_deref(), Some("ccswitch-mock"));
+
+        let db = state.db.as_ref().unwrap();
+        let conn = db.conn.lock().unwrap();
+        let (app_type, source, feature, window, is_test): (String, String, String, String, i64) =
+            conn.query_row(
+                "SELECT app_type, request_source, feature, window_type, is_test FROM proxy_request_logs WHERE request_id = 'cursor:req-ws-1'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(app_type, "cursor");
+        assert_eq!(source, "byok");
+        assert_eq!(feature, "agent");
+        assert_eq!(window, "ide");
+        assert_eq!(is_test, 0);
+        drop(conn);
+        ws.close(None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn agent_ws_preconnect_handshake_and_official_model_rejects_to_http_fallback() {
+        use proto::agent_ws::*;
+        let dir = tempfile::tempdir().unwrap();
+        let state = provider_state(dir.path(), "http://127.0.0.1:9/v1".into());
+        let backend_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backend_addr = backend_listener.local_addr().unwrap();
+        let app = router(state.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(backend_listener, app).await;
+        });
+
+        let (mut ws, response) =
+            ws_connect(backend_addr, AGENT_WS_PROTOCOL_PRECONNECT).await;
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+        assert_eq!(
+            response.headers().get("sec-websocket-protocol").unwrap(),
+            AGENT_WS_PROTOCOL_PRECONNECT
+        );
+        ws_send_frame(&mut ws, ws_client_hello()).await;
+        let hello = ws_recv_frame(&mut ws).await;
+        assert!(matches!(
+            hello.frame,
+            Some(agent_web_socket_server_frame::Frame::Hello(AgentWebSocketHello {
+                protocol_version: PROTOCOL_V1
+            }))
+        ));
+
+        ws_send_frame(&mut ws, ws_run_start("run-official", "req-official")).await;
+        ws_send_frame(&mut ws, ws_client_run_message("run-official", "auto")).await;
+        let frame = tokio::time::timeout(Duration::from_secs(10), ws_recv_frame(&mut ws))
+            .await
+            .unwrap();
+        match frame.frame {
+            Some(agent_web_socket_server_frame::Frame::RunRejected(rejected)) => {
+                let identity = rejected.identity.unwrap();
+                assert_eq!(identity.run_id, "run-official");
+                assert_eq!(identity.request_id, "req-official");
+                let error = rejected.error.unwrap();
+                assert_eq!(error.code, CODE_UNIMPLEMENTED);
+                assert!(error.raw_message.contains("falling back to HTTP"));
+            }
+            other => panic!("expected RunRejected, got {other:?}"),
+        }
+        // 官方模型/未知模型不在本地执行，客户端随后走 HTTP BidiAppend+RunSSE 透传。
+        assert!(state.hub.lookup("req-official").is_none());
+        let counters = state.counters.snapshot();
+        assert_eq!(counters.agent_v1_run_requests, 1);
+        assert_eq!(counters.agent_v1_run_ws_upgrades, 1);
+        assert_eq!(counters.ws_404_responses, 0);
+        ws.close(None).await.unwrap();
     }
 }
