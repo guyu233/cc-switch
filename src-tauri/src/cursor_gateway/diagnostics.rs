@@ -10,6 +10,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -254,6 +255,83 @@ impl DiagnosticLog {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(AppError::io(&self.path, error)),
+        }
+    }
+}
+
+/// 进程内脱敏计数：只记次数，不记 token、请求体或 payload。
+#[derive(Debug, Default)]
+pub struct GatewayCounters {
+    account_intercept_hits: AtomicU64,
+    account_local_token_hits: AtomicU64,
+    account_free_cache_hits: AtomicU64,
+    account_stripe_free_hits: AtomicU64,
+    account_fallback_hits: AtomicU64,
+    agent_v1_run_requests: AtomicU64,
+    agent_v1_run_ws_upgrades: AtomicU64,
+    ws_404_responses: AtomicU64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayCountersSnapshot {
+    pub account_intercept_hits: u64,
+    pub account_local_token_hits: u64,
+    pub account_free_cache_hits: u64,
+    pub account_stripe_free_hits: u64,
+    pub account_fallback_hits: u64,
+    pub agent_v1_run_requests: u64,
+    pub agent_v1_run_ws_upgrades: u64,
+    pub ws_404_responses: u64,
+}
+
+impl GatewayCounters {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 命中一次账号响应层本地 Ultra 响应；`mode` 只存计数维度，不存凭据。
+    pub fn record_account_hit(&self, mode: &str) {
+        self.account_intercept_hits.fetch_add(1, Ordering::Relaxed);
+        match mode {
+            "local_token" => {
+                self.account_local_token_hits.fetch_add(1, Ordering::Relaxed);
+            }
+            "free_cache" => {
+                self.account_free_cache_hits.fetch_add(1, Ordering::Relaxed);
+            }
+            "stripe_free" => {
+                self.account_stripe_free_hits.fetch_add(1, Ordering::Relaxed);
+            }
+            "stripe_fallback" => {
+                self.account_fallback_hits.fetch_add(1, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn record_agent_v1_run(&self) {
+        self.agent_v1_run_requests.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_agent_v1_run_upgrade(&self) {
+        self.agent_v1_run_ws_upgrades.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_ws_404(&self) {
+        self.ws_404_responses.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self) -> GatewayCountersSnapshot {
+        GatewayCountersSnapshot {
+            account_intercept_hits: self.account_intercept_hits.load(Ordering::Relaxed),
+            account_local_token_hits: self.account_local_token_hits.load(Ordering::Relaxed),
+            account_free_cache_hits: self.account_free_cache_hits.load(Ordering::Relaxed),
+            account_stripe_free_hits: self.account_stripe_free_hits.load(Ordering::Relaxed),
+            account_fallback_hits: self.account_fallback_hits.load(Ordering::Relaxed),
+            agent_v1_run_requests: self.agent_v1_run_requests.load(Ordering::Relaxed),
+            agent_v1_run_ws_upgrades: self.agent_v1_run_ws_upgrades.load(Ordering::Relaxed),
+            ws_404_responses: self.ws_404_responses.load(Ordering::Relaxed),
         }
     }
 }

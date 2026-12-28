@@ -17,7 +17,9 @@ use tokio::task::JoinHandle;
 
 use super::ca::{self, CaPaths, LocalCa};
 use super::config::ConfigStore;
-use super::diagnostics::{self, DiagnosticLog, DiagnosticRecord};
+use super::diagnostics::{
+    self, DiagnosticLog, DiagnosticRecord, GatewayCounters, GatewayCountersSnapshot,
+};
 use super::proxy::{self, RunningProxy};
 use super::server::{self, AppState};
 use super::settings::{self, RestoreReport, SettingsFiles, SettingsState, TakeoverStatus};
@@ -88,6 +90,8 @@ pub struct GatewayStatus {
     pub cursor_settings_path: String,
     /// 应用离线时也能照做的手动恢复说明。
     pub manual_recovery: String,
+    /// 脱敏运行计数：账号响应层命中、agent/v1/run、WebSocket 404 等（只记次数）。
+    pub runtime_counters: GatewayCountersSnapshot,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -104,6 +108,7 @@ struct Backend {
 struct Runtime {
     proxy: RunningProxy,
     backend: Backend,
+    counters: Arc<GatewayCounters>,
 }
 
 impl Runtime {
@@ -122,6 +127,7 @@ pub struct CursorGateway {
     /// 测试/隔离场景下用明确的 Cursor `state.vscdb` 路径；未设置且处于隔离模式时拒绝解析真实用户目录。
     state_db_override: Option<PathBuf>,
     runtime: Mutex<Option<Runtime>>,
+    last_counters: std::sync::Mutex<GatewayCountersSnapshot>,
 }
 
 impl CursorGateway {
@@ -132,6 +138,7 @@ impl CursorGateway {
             settings_override: None,
             state_db_override: None,
             runtime: Mutex::new(None),
+            last_counters: std::sync::Mutex::new(GatewayCountersSnapshot::default()),
         }
     }
 
@@ -142,6 +149,7 @@ impl CursorGateway {
             settings_override: None,
             state_db_override: None,
             runtime: Mutex::new(None),
+            last_counters: std::sync::Mutex::new(GatewayCountersSnapshot::default()),
         }
     }
 
@@ -153,6 +161,7 @@ impl CursorGateway {
             settings_override: Some(settings),
             state_db_override: None,
             runtime: Mutex::new(None),
+            last_counters: std::sync::Mutex::new(GatewayCountersSnapshot::default()),
         }
     }
 
@@ -417,11 +426,22 @@ impl CursorGateway {
         let model_count = self.config().load()?.models().len();
         let cursor_installed = crate::desktop_app::is_installed("Cursor");
         let settings_exists = settings_files.settings.exists();
-        let (proxy_running, proxy_url) = {
+        let (proxy_running, proxy_url, runtime_counters) = {
             let runtime = self.runtime.lock().await;
             match runtime.as_ref() {
-                Some(active) if active.proxy.is_running() => (true, Some(active.proxy.url.clone())),
-                _ => (false, None),
+                Some(active) if active.proxy.is_running() => (
+                    true,
+                    Some(active.proxy.url.clone()),
+                    active.counters.snapshot(),
+                ),
+                _ => (
+                    false,
+                    None,
+                    self.last_counters
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone(),
+                ),
             }
         };
         let marker = self.read_marker();
@@ -452,6 +472,7 @@ impl CursorGateway {
             network_preference: diagnostics::network_preference(&settings_files),
             cursor_settings_path: settings_files.settings.to_string_lossy().to_string(),
             manual_recovery: settings::manual_recovery_instructions(&settings_files),
+            runtime_counters,
         })
     }
 
@@ -547,8 +568,13 @@ impl CursorGateway {
             return Err(error);
         }
         self.clear_marker();
+        let counters_snapshot = runtime
+            .as_ref()
+            .map(|active| active.counters.snapshot())
+            .unwrap_or_default();
         drop(runtime);
         self.record_event("takeover", "ok", Some(format!("proxy={proxy_url}")));
+        self.record_runtime_counters("takeover", &counters_snapshot);
         self.status().await
     }
 
@@ -561,6 +587,7 @@ impl CursorGateway {
             ));
         }
         let state = Arc::new(AppState::new(self.config())?);
+        let counters = state.counters.clone();
         super::runtime::spawn_tab_health_probe(state.clone());
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -583,7 +610,11 @@ impl CursorGateway {
             task,
         };
         match proxy::start(backend_addr, ca.into_issuer(), DEFAULT_PROXY_PORT).await {
-            Ok(proxy) => Ok(Runtime { proxy, backend }),
+            Ok(proxy) => Ok(Runtime {
+                proxy,
+                backend,
+                counters,
+            }),
             Err(error) => {
                 let _ = backend.stop.send(());
                 let _ = tokio::time::timeout(Duration::from_secs(5), backend.task).await;
@@ -646,7 +677,13 @@ impl CursorGateway {
             }
         }
         if let Some(active) = runtime.take() {
+            let snapshot = active.counters.snapshot();
+            *self
+                .last_counters
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot.clone();
             active.shutdown().await;
+            self.record_runtime_counters("disable", &snapshot);
         }
         let _ = super::account::set_enabled(&self.data_dir, false);
         drop(runtime);
@@ -679,7 +716,13 @@ impl CursorGateway {
             }
         }
         if let Some(active) = runtime.take() {
+            let snapshot = active.counters.snapshot();
+            *self
+                .last_counters
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot.clone();
             active.shutdown().await;
+            self.record_runtime_counters("exit", &snapshot);
         }
         // 退出时同样尽力还原账号状态（三路比较；冲突保留用户值并记录）。
         match self.restore_account(false) {
@@ -788,14 +831,17 @@ impl CursorGateway {
                 "ok".to_string()
             },
             detail: Some(format!(
-                "lifecycle={} settings={} conflicts={} caTrusted={} proxyRunning={} models={} cursorInstalled={}",
+                "lifecycle={} settings={} conflicts={} caTrusted={} proxyRunning={} models={} cursorInstalled={} accountInterceptHits={} agentV1Run={} ws404={}",
                 status.lifecycle,
                 status.settings,
                 status.conflicts.join(","),
                 status.ca_trusted,
                 status.proxy_running,
                 status.model_count,
-                status.cursor_installed
+                status.cursor_installed,
+                status.runtime_counters.account_intercept_hits,
+                status.runtime_counters.agent_v1_run_requests,
+                status.runtime_counters.ws_404_responses
             )),
             ..DiagnosticRecord::new("self_check", "ok")
         };
@@ -808,6 +854,21 @@ impl CursorGateway {
         record.request_source = "local".into();
         record.detail = detail.map(|text| diagnostics::redact_detail(&text));
         self.diagnostics().append(&record);
+    }
+
+    fn record_runtime_counters(&self, event: &str, counters: &GatewayCountersSnapshot) {
+        let detail = format!(
+            "event={event} account_intercept_hits={} account_local_token_hits={} account_free_cache_hits={} account_stripe_free_hits={} account_fallback_hits={} agent_v1_run_requests={} agent_v1_run_ws_upgrades={} ws_404_responses={}",
+            counters.account_intercept_hits,
+            counters.account_local_token_hits,
+            counters.account_free_cache_hits,
+            counters.account_stripe_free_hits,
+            counters.account_fallback_hits,
+            counters.agent_v1_run_requests,
+            counters.agent_v1_run_ws_upgrades,
+            counters.ws_404_responses
+        );
+        self.record_event("runtime_counters", "ok", Some(detail));
     }
 
     fn record_restore(&self, result: &str, report: Option<RestoreReport>) {
@@ -938,6 +999,35 @@ mod tests {
             decide_lifecycle(&state(TakeoverStatus::Disabled), false, 0, true, true, true),
             Lifecycle::Restored
         );
+    }
+
+    #[test]
+    fn runtime_counters_are_recorded_for_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = CursorGateway::new(dir.path().to_path_buf());
+        let counters = GatewayCountersSnapshot {
+            account_intercept_hits: 3,
+            account_local_token_hits: 1,
+            account_free_cache_hits: 1,
+            account_stripe_free_hits: 1,
+            account_fallback_hits: 2,
+            agent_v1_run_requests: 4,
+            agent_v1_run_ws_upgrades: 1,
+            ws_404_responses: 0,
+        };
+        gateway.record_runtime_counters("disable", &counters);
+        let records = gateway.diagnostics_list(5);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].kind, "runtime_counters");
+        assert_eq!(records[0].result, "ok");
+        let detail = records[0].detail.clone().unwrap_or_default();
+        assert!(detail.contains("event=disable"));
+        assert!(detail.contains("account_intercept_hits=3"));
+        assert!(detail.contains("account_fallback_hits=2"));
+        assert!(detail.contains("agent_v1_run_requests=4"));
+        assert!(detail.contains("ws_404_responses=0"));
+        // 计数器是纯数字，不含 token/请求体/邮箱。
+        assert!(!detail.to_lowercase().contains("bearer"));
     }
 
     #[test]

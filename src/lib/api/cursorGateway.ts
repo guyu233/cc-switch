@@ -38,6 +38,16 @@ export interface CursorGatewayStatus {
   cursorInstalled: boolean;
   lastRestoredAt: string | null;
   networkPreference: string;
+  runtimeCounters?: {
+    accountInterceptHits: number;
+    accountLocalTokenHits: number;
+    accountFreeCacheHits: number;
+    accountStripeFreeHits: number;
+    accountFallbackHits: number;
+    agentV1RunRequests: number;
+    agentV1RunWsUpgrades: number;
+    ws404Responses: number;
+  };
   cursorSettingsPath: string;
   manualRecovery: string;
 }

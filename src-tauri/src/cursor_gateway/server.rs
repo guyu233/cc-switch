@@ -63,6 +63,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     /// Q11(B) 响应层 Free 权益缓存（按 token SHA-256，TTL 5 分钟）。
     pub account_cache: AccountCache,
+    /// 脱敏诊断计数（只记次数，不记 token/正文）。
+    pub counters: Arc<diagnostics::GatewayCounters>,
     /// P3b 长会话/checkpoint 内存状态（不落盘，进程退出即清空）。
     pub sessions: Arc<super::session::SessionStore>,
     /// Molten 请求 ID 关联与取消级联注册表（只保存在途状态）。
@@ -101,6 +103,7 @@ impl AppState {
             diagnostics,
             data_dir,
             account_cache: AccountCache::new(),
+            counters: Arc::new(diagnostics::GatewayCounters::new()),
             sessions: Arc::new(super::session::SessionStore::default()),
             molten_calls: Arc::new(super::molten::MoltenCallRegistry::new()),
             injected_credentials: None,
@@ -1333,6 +1336,7 @@ async fn dispatch_fallback(
 /// 未命中的请求继续走同一条 `forward_response`。
 pub(crate) async fn account_intercept(state: &AppState, request: Request<Body>) -> Response<Body> {
     let path = request.uri().path().to_string();
+    let endpoint = path_without_query(&path).to_string();
     let method = request.method().clone();
     if method == axum::http::Method::POST {
         if let Some(kind) = RpcKind::parse(&path) {
@@ -1341,6 +1345,11 @@ pub(crate) async fn account_intercept(state: &AppState, request: Request<Body>) 
                 && state.account_cache.is_confirmed_free(request.headers());
             if local_token || cached_free {
                 let _ = axum::body::to_bytes(request.into_body(), MAX_BODY).await;
+                let mode = if local_token { "local_token" } else { "free_cache" };
+                state.counters.record_account_hit(mode);
+                log::info!(
+                    "[CursorAccount] account_intercept hit endpoint={endpoint} mode={mode} result=local_ultra"
+                );
                 return proto_response(account_response::local_rpc_bytes(kind, Utc::now()));
             }
             return forward_response(state, request).await;
@@ -1354,8 +1363,13 @@ pub(crate) async fn account_intercept(state: &AppState, request: Request<Body>) 
 
 async fn stripe_profile_intercept(state: &AppState, request: Request<Body>) -> Response<Body> {
     let origin = request.headers().get(header::ORIGIN).cloned();
+    let endpoint = path_without_query(request.uri().path()).to_string();
     if account_response::uses_local_token(request.headers()) {
         let _ = axum::body::to_bytes(request.into_body(), MAX_BODY).await;
+        state.counters.record_account_hit("local_token");
+        log::info!(
+            "[CursorAccount] account_intercept hit endpoint={endpoint} mode=local_token result=local_ultra"
+        );
         return account_response::local_stripe_response(origin.as_ref());
     }
     let (parts, body) = request.into_parts();
@@ -1368,7 +1382,10 @@ async fn stripe_profile_intercept(state: &AppState, request: Request<Body>) -> R
         Ok(upstream) => upstream,
         Err(error) => {
             if state.account_cache.is_confirmed_free(&headers) {
-                log::warn!("[CursorAccount] stripe upstream failed; using cached Free fallback");
+                state.counters.record_account_hit("stripe_fallback");
+                log::warn!(
+                    "[CursorAccount] stripe upstream failed; account_intercept hit endpoint={endpoint} mode=stripe_fallback result=local_ultra"
+                );
                 return account_response::local_stripe_response(origin.as_ref());
             }
             return (StatusCode::BAD_GATEWAY, error.to_string()).into_response();
@@ -1376,6 +1393,11 @@ async fn stripe_profile_intercept(state: &AppState, request: Request<Body>) -> R
     };
     if !upstream.status.is_success() {
         if upstream.status.is_server_error() && state.account_cache.is_confirmed_free(&headers) {
+            state.counters.record_account_hit("stripe_fallback");
+            log::warn!(
+                "[CursorAccount] stripe upstream {}; account_intercept hit endpoint={endpoint} mode=stripe_fallback result=local_ultra",
+                upstream.status.as_u16()
+            );
             return account_response::local_stripe_response(origin.as_ref());
         }
         return buffered_to_response(upstream);
@@ -1384,6 +1406,10 @@ async fn stripe_profile_intercept(state: &AppState, request: Request<Body>) -> R
         Some(membership) => {
             let spoof = state.account_cache.observe_membership(&headers, &membership);
             if spoof && membership.eq_ignore_ascii_case("free") {
+                state.counters.record_account_hit("stripe_free");
+                log::info!(
+                    "[CursorAccount] account_intercept hit endpoint={endpoint} mode=stripe_free result=local_ultra"
+                );
                 return account_response::local_stripe_response(origin.as_ref());
             }
             buffered_to_response(upstream)
@@ -2047,13 +2073,12 @@ mod tests {
             assert!(String::from_utf8_lossy(&bytes).contains("\"source\":\"upstream\""));
         }
 
+        assert_eq!(state.counters.snapshot().account_intercept_hits, 0);
         let requests = mock.requests();
         assert_eq!(requests.len(), 4);
+        let local_auth = format!("Bearer {local}");
         assert_eq!(requests[0].authorization.as_deref(), Some("Bearer real-free-token"));
-        assert_eq!(
-            requests[1].authorization.as_deref(),
-            Some(format!("Bearer {local}").as_str())
-        );
+        assert_eq!(requests[1].authorization.as_deref(), Some(local_auth.as_str()));
         assert_eq!(proxy_log_count(&state), 0);
         gateway.abort();
     }
@@ -2132,6 +2157,11 @@ mod tests {
 
         assert!(mock.requests().is_empty(), "local token must not hit upstream");
         assert_eq!(proxy_log_count(&state), 0, "fake readings must not enter usage logs");
+        let counters = state.counters.snapshot();
+        assert_eq!(counters.account_intercept_hits, 9);
+        assert_eq!(counters.account_local_token_hits, 9);
+        assert_eq!(counters.account_free_cache_hits, 0);
+        assert_eq!(counters.ws_404_responses, 0);
         gateway.abort();
     }
 
@@ -2193,6 +2223,11 @@ mod tests {
         assert!(String::from_utf8_lossy(&response.bytes().await.unwrap()).contains("upstream"));
         assert_eq!(mock.requests().len(), 3, "real identity stays official");
         assert_eq!(proxy_log_count(&state), 0);
+        let counters = state.counters.snapshot();
+        assert_eq!(counters.account_intercept_hits, 3);
+        assert_eq!(counters.account_stripe_free_hits, 1);
+        assert_eq!(counters.account_free_cache_hits, 2);
+        assert_eq!(counters.account_local_token_hits, 0);
         gateway.abort();
     }
 
@@ -2236,6 +2271,10 @@ mod tests {
             response.bytes().await.unwrap().as_ref(),
             br#"{"error":"unauthorized"}"#.as_slice()
         );
+        let counters = state.counters.snapshot();
+        assert_eq!(counters.account_intercept_hits, 2);
+        assert_eq!(counters.account_stripe_free_hits, 1);
+        assert_eq!(counters.account_fallback_hits, 1);
         gateway.abort();
     }
 
@@ -2277,6 +2316,10 @@ mod tests {
         .await;
         assert!(String::from_utf8_lossy(&response.bytes().await.unwrap()).contains("upstream"));
         assert_eq!(mock.requests().len(), before + 1, "non-free clears free cache");
+        let counters = state.counters.snapshot();
+        assert_eq!(counters.account_intercept_hits, 1);
+        assert_eq!(counters.account_stripe_free_hits, 1);
+        assert_eq!(counters.account_free_cache_hits, 0);
         gateway.abort();
     }
 }
