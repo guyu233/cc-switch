@@ -2509,6 +2509,7 @@ mod tests {
         method: String,
         path: String,
         authorization: Option<String>,
+        accept_encoding: Option<String>,
     }
 
     struct MockUpstream {
@@ -2534,11 +2535,17 @@ mod tests {
                     .get(header::AUTHORIZATION)
                     .and_then(|value| value.to_str().ok())
                     .map(str::to_string);
+                let accept_encoding = request
+                    .headers()
+                    .get(header::ACCEPT_ENCODING)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_string);
                 let _ = axum::body::to_bytes(request.into_body(), usize::MAX).await;
                 mock.requests.lock().unwrap().push(MockUpstreamRequest {
                     method,
                     path,
                     authorization,
+                    accept_encoding,
                 });
                 let spec = mock.response.lock().unwrap().clone();
                 let mut response = Response::new(Body::from(spec.body));
@@ -3111,6 +3118,130 @@ mod tests {
             let _ = axum::serve(provider_listener, provider_app).await;
         });
         provider_addr
+    }
+
+    #[tokio::test]
+    async fn available_models_merge_keeps_upstream_and_appends_visible_local_model() {
+        let official = agent::AvailableModel {
+            name: "official-model".into(),
+            default_on: true,
+            supports_agent: Some(true),
+            degradation_status: Some(0),
+            tooltip_data: None,
+            supports_thinking: Some(true),
+            supports_images: Some(true),
+            supports_max_mode: Some(true),
+            supports_non_max_mode: Some(true),
+            context_token_limit: Some(200_000),
+            client_display_name: Some("Official Model".into()),
+            tooltip_data_for_max_mode: None,
+            is_recommended_for_background_composer: Some(false),
+            server_model_name: Some("official-model".into()),
+            supports_plan_mode: Some(true),
+            is_user_added: None,
+            inputbox_short_model_name: Some("Official".into()),
+            supports_sandboxing: Some(true),
+            supports_cmd_k: Some(false),
+            parameter_definitions: Vec::new(),
+            variants: Vec::new(),
+            is_hidden: Some(false),
+            legacy_slugs: Vec::new(),
+            named_model_section_index: Some(0),
+            visible_in_routed_model_view: Some(true),
+            vendor_name: Some("Cursor".into()),
+            model_picker_badges: Vec::new(),
+        };
+        let upstream_payload = agent::AvailableModelsAddition {
+            model_names: vec!["official-model".into()],
+            models: vec![official],
+        }
+        .encode_to_vec();
+        let framed_upstream = proto::encode_message_payload(&upstream_payload);
+        let mock = MockUpstream::start(
+            StatusCode::OK,
+            "application/proto",
+            framed_upstream.to_vec(),
+        )
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(dir.path().join("cursor-gateway/catalog.json"));
+        store
+            .save(&GatewayConfig {
+                revision: "rev-available".into(),
+                providers: vec![ProviderConfig {
+                    id: "p1".into(),
+                    name: "Mock".into(),
+                    protocol: super::super::config::Protocol::OpenAiChat,
+                    base_url: "http://127.0.0.1:9/v1".into(),
+                    full_url: false,
+                    enabled: true,
+                    preset: "custom".into(),
+                    models: vec![test_model("ccswitch-mock", "mock-upstream")],
+                }],
+                ..GatewayConfig::default()
+            })
+            .unwrap();
+        let state = Arc::new(
+            AppState::new(store)
+                .unwrap()
+                .with_test_upstream(mock.base.clone())
+                .with_db(Database::memory().unwrap()),
+        );
+        let (base, gateway) = start_gateway(state.clone()).await;
+        let http = no_proxy_client();
+        let response = http
+            .post(format!("{base}/aiserver.v1.AiService/AvailableModels"))
+            .header(CLIENT_PROTOCOL_HEADER, "h2")
+            .header(header::ACCEPT_ENCODING, "gzip")
+            .body(Vec::<u8>::new())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/proto"
+        );
+        let body = response.bytes().await.unwrap();
+        let (framed, payload) = proto::unary_payload(&body);
+        assert!(framed, "Connect unary response must stay framed");
+        // 客户端按 aiserver.v1.AvailableModelsResponse 解码；字段 1/2 与
+        // Agent AvailableModelsAddition 对齐，这里用同一 wire 结构断言合并结果。
+        let merged = agent::AvailableModelsAddition::decode(payload).unwrap();
+        assert!(merged.model_names.contains(&"official-model".to_string()));
+        assert!(merged.model_names.contains(&"ccswitch-mock".to_string()));
+        assert_eq!(merged.models.len(), 2);
+        let upstream = merged
+            .models
+            .iter()
+            .find(|model| model.name == "official-model")
+            .expect("upstream model must be preserved");
+        assert_eq!(upstream.client_display_name.as_deref(), Some("Official Model"));
+        assert_eq!(upstream.named_model_section_index, Some(0));
+        let local = merged
+            .models
+            .iter()
+            .find(|model| model.name == "ccswitch-mock")
+            .expect("local model must be appended");
+        assert_eq!(local.default_on, true);
+        assert_eq!(local.supports_agent, Some(true));
+        assert_eq!(local.degradation_status, Some(0));
+        assert_eq!(local.is_hidden, Some(false));
+        assert_eq!(local.visible_in_routed_model_view, Some(true));
+        assert_eq!(local.named_model_section_index, Some(1));
+        assert_eq!(local.model_picker_badges.len(), 1);
+        assert_eq!(local.model_picker_badges[0].variant, 1); // VARIANT_ACCENT
+        assert!(!local.variants.is_empty());
+        assert!(!local.parameter_definitions.is_empty());
+        // 合并请求强制 identity，避免上游压缩导致追加 protobuf 字节损坏。
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].accept_encoding.as_deref(),
+            Some("identity")
+        );
+        gateway.abort();
     }
 
     #[tokio::test]
