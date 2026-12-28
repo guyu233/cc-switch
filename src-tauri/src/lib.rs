@@ -2099,6 +2099,7 @@ pub fn run() {
             commands::open_workspace_directory,
             cursor_gateway::commands::cursor_gateway_status,
             cursor_gateway::commands::cursor_gateway_install_ca,
+            cursor_gateway::commands::cursor_gateway_regenerate_ca,
             cursor_gateway::commands::cursor_gateway_remove_ca,
             cursor_gateway::commands::cursor_gateway_export_ca,
             cursor_gateway::commands::cursor_gateway_enable,

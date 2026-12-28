@@ -103,14 +103,37 @@ it("confirms before stopping an active takeover", async () => {
   );
 });
 
-it("offers a clickable CA install entry in the topbar when the CA is not trusted", async () => {
+it("shows CA state under the takeover button and reinstalls the existing CA", async () => {
+  renderBar(baseStatus);
+  expect(
+    await screen.findByTestId("cursor-topbar-ca-state"),
+  ).toHaveTextContent("cursorGateway.status.caTrusted");
+  const reinstall = await screen.findByTestId("cursor-topbar-reinstall-ca");
+  expect(reinstall).toHaveTextContent("cursorGateway.ca.reinstall");
+
+  await userEvent.click(reinstall);
+  const confirm = await screen.findByTestId("cursor-topbar-ca-confirm");
+  expect(confirm).toHaveTextContent("cursorGateway.ca.reinstallConfirm");
+  await userEvent.click(confirm);
+  await waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
+      "cursor_gateway_install_ca",
+    ),
+  );
+  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).not.toContain(
+    "cursor_gateway_regenerate_ca",
+  );
+});
+
+it("can regenerate a new CA from the topbar when takeover is stopped", async () => {
   renderBar({
     ...baseStatus,
     caExists: false,
     caTrusted: false,
   });
-  const install = await screen.findByTestId("cursor-topbar-install-ca");
-  expect(install).toHaveTextContent("cursorGateway.ca.install");
+  expect(
+    await screen.findByTestId("cursor-topbar-ca-state"),
+  ).toHaveTextContent("cursorGateway.status.caMissing");
 
   const toggle = await screen.findByRole("switch", {
     name: "cursorGateway.topbar.label",
@@ -121,10 +144,35 @@ it("offers a clickable CA install entry in the topbar when the CA is not trusted
     "cursor_gateway_enable",
   );
 
-  await userEvent.click(install);
+  await userEvent.click(await screen.findByTestId("cursor-topbar-reinstall-ca"));
+  const checkbox = await screen.findByTestId(
+    "cursor-topbar-regenerate-ca-checkbox",
+  );
+  expect(checkbox).not.toBeDisabled();
+  await userEvent.click(checkbox);
+  const confirm = await screen.findByTestId("cursor-topbar-ca-confirm");
+  expect(confirm).toHaveTextContent("cursorGateway.ca.regenerateConfirm");
+  await userEvent.click(confirm);
   await waitFor(() =>
     expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain(
-      "cursor_gateway_install_ca",
+      "cursor_gateway_regenerate_ca",
     ),
   );
+});
+
+it("blocks regenerating the CA while takeover is running", async () => {
+  renderBar({
+    ...baseStatus,
+    settings: "applied",
+    proxyRunning: true,
+    lifecycle: "takeover_enabled",
+  });
+  await userEvent.click(await screen.findByTestId("cursor-topbar-reinstall-ca"));
+  const checkbox = await screen.findByTestId(
+    "cursor-topbar-regenerate-ca-checkbox",
+  );
+  expect(checkbox).toBeDisabled();
+  expect(
+    screen.getByText("cursorGateway.ca.regenerateWhileRunning"),
+  ).toBeInTheDocument();
 });

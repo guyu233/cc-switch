@@ -100,6 +100,16 @@ impl LocalCa {
         Self::generate(paths)
     }
 
+    /// 强制生成一张新的根证书并覆盖落盘（轮换 CA 密钥）。
+    ///
+    /// 调用方负责在接管停止时调用，并清理旧证书的系统信任后安装新证书。
+    pub fn regenerate(paths: &CaPaths) -> Result<Self, AppError> {
+        let _guard = CA_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Self::generate(paths)
+    }
+
     /// 交给 MITM 代理作为动态签发叶子证书的签发者。
     pub fn into_issuer(self) -> Issuer<'static, KeyPair> {
         Issuer::new(self.params, self.key)
@@ -595,6 +605,19 @@ mod tests {
         // 换一个路径会得到全新的密钥与证书。
         let other = ca(&dir.path().join("other"));
         assert_ne!(first.cert_der(), other.cert_der());
+    }
+
+    #[test]
+    fn regenerate_rotates_certificate_and_persists_new_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = CaPaths::new(dir.path().join("root-ca.json"));
+        let first = LocalCa::load_or_create(&paths).unwrap();
+        let first_der = first.cert_der().to_vec();
+        let second = LocalCa::regenerate(&paths).unwrap();
+        assert_ne!(first_der, second.cert_der());
+        // 再次加载应得到轮换后的证书，而不是旧证书。
+        let reloaded = LocalCa::load_or_create(&paths).unwrap();
+        assert_eq!(second.cert_der(), reloaded.cert_der());
     }
 
     #[test]

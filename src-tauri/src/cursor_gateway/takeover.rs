@@ -494,6 +494,24 @@ impl CursorGateway {
         Ok(())
     }
 
+    /// 轮换根证书：拒绝在接管运行中执行，删除旧证书信任后安装新证书信任。
+    pub fn regenerate_ca(&self) -> Result<(), AppError> {
+        if self.runtime_is_running() {
+            return Err(AppError::Config(
+                "请先恢复直连并关闭接管，再重新生成根证书".into(),
+            ));
+        }
+        let old_cert = ca::load_existing(&self.ca_paths())?
+            .map(|ca| ca.cert_der().to_vec());
+        let ca = LocalCa::regenerate(&self.ca_paths())?;
+        if let Some(old_cert) = old_cert {
+            if let Err(error) = ca::remove_trust(&old_cert) {
+                log::warn!("Cursor gateway CA: failed to remove old root trust: {error}");
+            }
+        }
+        ca::install_trust(ca.cert_der())
+    }
+
     pub fn export_ca(&self) -> Result<String, AppError> {
         Ok(LocalCa::load_or_create(&self.ca_paths())?
             .cert_pem()

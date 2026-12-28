@@ -5480,7 +5480,16 @@
       "export": "复制证书（PEM）",
       "copied": "证书已复制到剪贴板",
       "copyFailed": "复制到剪贴板失败",
-      "exportFailed": "导出证书失败：{{error}}"
+      "exportFailed": "导出证书失败：{{error}}",
+      "reinstall": "重新安装 CA",
+      "reinstallTitle": "重新安装本地 CA？",
+      "reinstallDescription": "默认保留现有本地 CA 证书并重新安装系统信任；若证书文件缺失或已损坏，将自动重新生成。",
+      "regenerateOption": "重新生成新证书（轮换 CA 密钥，完成后需重启 Cursor）",
+      "regenerateWhileRunning": "接管进行中不能轮换 CA 密钥，请先关闭接管。",
+      "reinstallConfirm": "重新安装",
+      "regenerateConfirm": "重新生成并安装",
+      "regenerated": "本地 CA 已重新生成并安装信任，请重启 Cursor 使新证书生效。",
+      "regenerateFailed": "重新生成 CA 失败：{{error}}"
     },
     "takeover": {
       "title": "本地代理",

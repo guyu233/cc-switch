@@ -5475,7 +5475,16 @@
       "export": "証明書をコピー（PEM）",
       "copied": "証明書をクリップボードにコピーしました",
       "copyFailed": "クリップボードへのコピーに失敗しました",
-      "exportFailed": "証明書のエクスポートに失敗：{{error}}"
+      "exportFailed": "証明書のエクスポートに失敗：{{error}}",
+      "reinstall": "CA を再インストール",
+      "reinstallTitle": "ローカル CA を再インストールしますか？",
+      "reinstallDescription": "既定では既存のローカル CA 証明書を保持してシステム信頼を再インストールします。証明書ファイルが見つからないか破損している場合は自動的に再生成されます。",
+      "regenerateOption": "新しい証明書を再生成（CA キーをローテーション。完了後 Cursor の再起動が必要）",
+      "regenerateWhileRunning": "ローカルプロキシの実行中は CA キーをローテーションできません。先にローカルプロキシを停止してください。",
+      "reinstallConfirm": "再インストール",
+      "regenerateConfirm": "再生成してインストール",
+      "regenerated": "ローカル CA を再生成して信頼しました。新しい証明書を有効にするには Cursor を再起動してください。",
+      "regenerateFailed": "CA の再生成に失敗しました：{{error}}"
     },
     "takeover": {
       "title": "Takeover",

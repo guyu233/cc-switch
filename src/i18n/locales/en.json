@@ -5480,7 +5480,16 @@
       "export": "Copy certificate (PEM)",
       "copied": "Certificate copied to clipboard",
       "copyFailed": "Copy to clipboard failed",
-      "exportFailed": "Failed to export certificate: {{error}}"
+      "exportFailed": "Failed to export certificate: {{error}}",
+      "reinstall": "Reinstall CA",
+      "reinstallTitle": "Reinstall local CA?",
+      "reinstallDescription": "Keeps the existing local CA certificate and reinstalls system trust by default; if the certificate file is missing or damaged, it will be regenerated automatically.",
+      "regenerateOption": "Regenerate a new certificate (rotates the CA key; restart Cursor afterwards)",
+      "regenerateWhileRunning": "The CA key cannot be rotated while takeover is running. Stop takeover first.",
+      "reinstallConfirm": "Reinstall",
+      "regenerateConfirm": "Regenerate and install",
+      "regenerated": "Local CA regenerated and trusted. Restart Cursor for the new certificate to take effect.",
+      "regenerateFailed": "Failed to regenerate CA: {{error}}"
     },
     "takeover": {
       "title": "Local proxy",

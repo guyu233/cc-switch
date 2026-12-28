@@ -291,6 +291,25 @@ export function useInstallGatewayCa() {
   });
 }
 
+export function useRegenerateGatewayCa() {
+  const { t } = useTranslation();
+  const invalidate = useInvalidateCursor();
+  return useMutation({
+    mutationFn: cursorGatewayApi.regenerateCa,
+    onSuccess: () => {
+      toast.success(t("cursorGateway.ca.regenerated"));
+      invalidate();
+    },
+    onError: (error: unknown) => {
+      toast.error(
+        t("cursorGateway.ca.regenerateFailed", {
+          error: errorMessage(error),
+        }),
+      );
+    },
+  });
+}
+
 export function useRemoveGatewayCa() {
   const { t } = useTranslation();
   const invalidate = useInvalidateCursor();

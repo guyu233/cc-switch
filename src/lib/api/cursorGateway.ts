@@ -350,6 +350,7 @@ export const cursorGatewayApi = {
   // 接管与诊断
   status: () => call<CursorGatewayStatus>("cursor_gateway_status"),
   installCa: () => call<void>("cursor_gateway_install_ca"),
+  regenerateCa: () => call<void>("cursor_gateway_regenerate_ca"),
   removeCa: () => call<void>("cursor_gateway_remove_ca"),
   exportCa: () => call<string>("cursor_gateway_export_ca"),
   enable: () => call<CursorGatewayStatus>("cursor_gateway_enable"),

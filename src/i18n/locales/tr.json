@@ -5475,7 +5475,16 @@
       "export": "Sertifikayı kopyala (PEM)",
       "copied": "Sertifika panoya kopyalandı",
       "copyFailed": "Panoya kopyalama başarısız",
-      "exportFailed": "Sertifika dışa aktarılamadı: {{error}}"
+      "exportFailed": "Sertifika dışa aktarılamadı: {{error}}",
+      "reinstall": "CA'yı yeniden yükle",
+      "reinstallTitle": "Yerel CA yeniden yüklensin mi?",
+      "reinstallDescription": "Varsayılan olarak mevcut yerel CA sertifikasını korur ve sistem güvenini yeniden yükler; sertifika dosyası eksik veya bozuksa otomatik olarak yeniden oluşturulur.",
+      "regenerateOption": "Yeni sertifika yeniden oluştur (CA anahtarını döndürür; tamamlandıktan sonra Cursor'ı yeniden başlatın)",
+      "regenerateWhileRunning": "Yerel proxy çalışırken CA anahtarı döndürülemez. Önce yerel proxy'i durdurun.",
+      "reinstallConfirm": "Yeniden yükle",
+      "regenerateConfirm": "Yeniden oluştur ve yükle",
+      "regenerated": "Yerel CA yeniden oluşturuldu ve güvenildi. Yeni sertifikanın etkin olması için Cursor'ı yeniden başlatın.",
+      "regenerateFailed": "CA yeniden oluşturulamadı: {{error}}"
     },
     "takeover": {
       "title": "Takeover",

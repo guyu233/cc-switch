@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleHelp, Loader2, Route, ShieldAlert } from "lucide-react";
+import { CircleHelp, Loader2, Route, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -14,6 +15,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import {
   useCursorGatewayStatus,
   useInstallGatewayCa,
+  useRegenerateGatewayCa,
   useSetCursorGatewayEnabled,
 } from "@/hooks/useCursorGateway";
 import { toast } from "@/lib/toast";
@@ -28,14 +30,24 @@ export function CursorTakeoverBar() {
   const statusQuery = useCursorGatewayStatus();
   const setEnabled = useSetCursorGatewayEnabled();
   const installCa = useInstallGatewayCa();
+  const regenerateCa = useRegenerateGatewayCa();
   const [confirmDisable, setConfirmDisable] = useState(false);
+  const [caDialogOpen, setCaDialogOpen] = useState(false);
+  const [shouldRegenerate, setShouldRegenerate] = useState(false);
 
   const status = statusQuery.data;
   const takeoverOn = Boolean(
     status?.proxyRunning && status?.settings === "applied",
   );
   const busy = setEnabled.isPending || statusQuery.isPending;
-  const needsCaTrust = Boolean(status && !status.caTrusted);
+  const caBusy = installCa.isPending || regenerateCa.isPending;
+  const caStateLabel = !status
+    ? ""
+    : status.caTrusted
+      ? t("cursorGateway.status.caTrusted")
+      : status.caExists
+        ? t("cursorGateway.status.caUntrusted")
+        : t("cursorGateway.status.caMissing");
 
   const handleToggle = () => {
     if (takeoverOn) {
@@ -52,7 +64,8 @@ export function CursorTakeoverBar() {
 
   return (
     <>
-      <div className="flex min-h-12 shrink-0 items-center gap-3 px-6 pt-3">
+      <div className="shrink-0 px-6 pt-3">
+        <div className="flex min-h-9 items-center gap-3">
         <div
           role="group"
           aria-label={t("cursorGateway.topbar.label")}
@@ -111,31 +124,110 @@ export function CursorTakeoverBar() {
           />
         </HoverTip>
 
-        {needsCaTrust && (
-          <Button
-            variant="neutral"
-            size="compact"
-            className="ml-auto"
-            disabled={installCa.isPending}
-            data-testid="cursor-topbar-install-ca"
-            onClick={() => installCa.mutate()}
+        </div>
+
+        {status && (
+          <div
+            className="mt-2 flex min-h-8 flex-wrap items-center gap-2 text-xs"
+            data-testid="cursor-topbar-ca-row"
           >
-            {installCa.isPending ? (
-              <Loader2
-                className="h-3.5 w-3.5 animate-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <ShieldAlert
-                className="h-3.5 w-3.5"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-            )}
-            {t("cursorGateway.ca.install")}
-          </Button>
+            <span
+              className={cn(
+                "font-medium",
+                status.caTrusted ? "text-route-text" : "text-warning-text",
+              )}
+              data-testid="cursor-topbar-ca-state"
+            >
+              {caStateLabel}
+            </span>
+            <Button
+              variant="neutral"
+              size="compact"
+              disabled={caBusy}
+              data-testid="cursor-topbar-reinstall-ca"
+              onClick={() => {
+                setShouldRegenerate(false);
+                setCaDialogOpen(true);
+              }}
+            >
+              {caBusy ? (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <ShieldCheck
+                  className="h-3.5 w-3.5"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              )}
+              {t("cursorGateway.ca.reinstall")}
+            </Button>
+          </div>
         )}
       </div>
+
+      <Dialog
+        open={caDialogOpen}
+        onOpenChange={(open) => {
+          if (!caBusy) setCaDialogOpen(open);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("cursorGateway.ca.reinstallTitle")}</DialogTitle>
+            <DialogDescription>
+              {t("cursorGateway.ca.reinstallDescription")}
+            </DialogDescription>
+          </DialogHeader>
+          <label className="flex items-start gap-2 text-sm text-fg-1">
+            <Checkbox
+              className="mt-0.5"
+              checked={shouldRegenerate}
+              disabled={caBusy || Boolean(status?.proxyRunning)}
+              data-testid="cursor-topbar-regenerate-ca-checkbox"
+              onCheckedChange={setShouldRegenerate}
+            />
+            <span>{t("cursorGateway.ca.regenerateOption")}</span>
+          </label>
+          {status?.proxyRunning && (
+            <p className="text-xs text-fg-3">
+              {t("cursorGateway.ca.regenerateWhileRunning")}
+            </p>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={caBusy}
+              onClick={() => setCaDialogOpen(false)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="solid"
+              disabled={caBusy || (shouldRegenerate && Boolean(status?.proxyRunning))}
+              data-testid="cursor-topbar-ca-confirm"
+              onClick={() => {
+                const action = shouldRegenerate ? regenerateCa : installCa;
+                action.mutate(undefined, {
+                  onSettled: () => {
+                    setCaDialogOpen(false);
+                    setShouldRegenerate(false);
+                  },
+                });
+              }}
+            >
+              {caBusy && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              {shouldRegenerate
+                ? t("cursorGateway.ca.regenerateConfirm")
+                : t("cursorGateway.ca.reinstallConfirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={confirmDisable}
